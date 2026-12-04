@@ -22,7 +22,8 @@ type Client struct {
 	previewDomain string
 	// routingHints holds the latest signed hint per sandbox, as the SDK does,
 	// so data-plane requests route directly instead of via an ownership lookup.
-	routingHints sync.Map
+	routingHints     sync.Map
+	sandboxEndpoints sync.Map
 }
 
 func NewClient(httpClient *http.Client, baseURL, apiKey, previewDomain string) *Client {
@@ -35,6 +36,9 @@ func NewClient(httpClient *http.Client, baseURL, apiKey, previewDomain string) *
 }
 
 type Sandbox struct {
+	Endpoint           string            `json:"endpoint,omitempty"`
+	VCPUCount          int               `json:"vcpu_count,omitempty"`
+	MemoryMib          int               `json:"memory_mib,omitempty"`
 	ID                 string            `json:"id"`
 	Name               string            `json:"name"`
 	Status             string            `json:"status"`
@@ -49,7 +53,33 @@ type Sandbox struct {
 	SourceSnapshotID   string            `json:"source_snapshot_id,omitempty"`
 }
 
+// Optional allocation fields must not discard an accepted ID on a type mismatch.
+// The load runner validates their values after registering exact-ID cleanup.
+func (s *Sandbox) UnmarshalJSON(data []byte) error {
+	type fields Sandbox
+	*s = Sandbox{}
+	wire := struct {
+		*fields
+		Endpoint  json.RawMessage `json:"endpoint"`
+		VCPUCount json.RawMessage `json:"vcpu_count"`
+		MemoryMib json.RawMessage `json:"memory_mib"`
+	}{fields: (*fields)(s)}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	_ = json.Unmarshal(wire.Endpoint, &s.Endpoint)
+	_ = json.Unmarshal(wire.VCPUCount, &s.VCPUCount)
+	_ = json.Unmarshal(wire.MemoryMib, &s.MemoryMib)
+	return nil
+}
+
+type Placement struct {
+	Cloud  string `json:"cloud"`
+	Region string `json:"region"`
+}
+
 type CreateSandboxRequest struct {
+	Placement          *Placement        `json:"placement,omitempty"`
 	Name               string            `json:"name"`
 	FromTemplate       string            `json:"from_template,omitempty"`
 	FromSnapshot       string            `json:"from_snapshot,omitempty"`
@@ -168,6 +198,9 @@ func (c *Client) CreateSandbox(ctx context.Context, req CreateSandboxRequest) (S
 	var out Sandbox
 	err := c.doJSON(ctx, http.MethodPost, "/sandboxes", req, &out)
 	c.rememberRoutingHint(out.ID, out.RoutingHint)
+	if err == nil && out.ID != "" && req.Placement != nil && req.Placement.Cloud == "aws" {
+		c.sandboxEndpoints.Store(out.ID, out.Endpoint)
+	}
 	return out, err
 }
 
@@ -253,6 +286,7 @@ func (c *Client) DeleteSandbox(ctx context.Context, id string) error {
 		return err
 	}
 	c.routingHints.Delete(id)
+	c.sandboxEndpoints.Delete(id)
 	return nil
 }
 
@@ -338,6 +372,17 @@ func (c *Client) Exec(ctx context.Context, sandboxID, accessToken string, req Ex
 		return out, err
 	}
 	target := "https://" + c.previewDomain + "/exec"
+	httpClient := c.httpClient
+	if endpoint, ok := c.sandboxEndpoints.Load(sandboxID); ok {
+		u, err := url.Parse(endpoint.(string))
+		if err != nil || u.Scheme != "https" || u.Host != c.previewDomain || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return out, errors.New("sandbox endpoint does not match configured gateway")
+		}
+		target = strings.TrimRight(endpoint.(string), "/") + "/exec"
+		boundedClient := *c.httpClient
+		boundedClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &boundedClient
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
 	if err != nil {
 		return out, err
@@ -346,7 +391,7 @@ func (c *Client) Exec(ctx context.Context, sandboxID, accessToken string, req Ex
 	httpReq.Header.Set("X-Access-Token", accessToken)
 	httpReq.Header.Set("X-Superserve-Sandbox-Id", sandboxID)
 	c.setRoutingHint(httpReq, sandboxID)
-	resp, err := c.httpClient.Do(httpReq)
+	resp, err := httpClient.Do(httpReq)
 	if err != nil {
 		return out, err
 	}

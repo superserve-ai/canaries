@@ -2,6 +2,7 @@ package canaryapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -271,5 +272,62 @@ func TestDataPlaneRequestsSendLatestRoutingHint(t *testing.T) {
 	exec()
 	if want := []string{"hint-create", "hint-resume", ""}; strings.Join(execHints, ",") != strings.Join(want, ",") {
 		t.Fatalf("exec routing hints = %q, want %q", execHints, want)
+	}
+}
+
+func TestAWSCreatePlacementAndReturnedEndpoint(t *testing.T) {
+	for _, endpoint := range []string{"https://multihost.aws.superserve.ai", "https://foreign.example", "http://multihost.aws.superserve.ai", "https://multihost.aws.superserve.ai?secret=bad", "https://user:pass@multihost.aws.superserve.ai", ""} {
+		t.Run(endpoint, func(t *testing.T) {
+			execCalls := 0
+			h := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				body := ""
+				status := http.StatusOK
+				if req.URL.Path == "/sandboxes" {
+					status = http.StatusCreated
+					var got CreateSandboxRequest
+					if err := json.NewDecoder(req.Body).Decode(&got); err != nil {
+						return nil, err
+					}
+					if got.Placement == nil || *got.Placement != (Placement{Cloud: "aws", Region: "us-east-1"}) {
+						t.Fatalf("placement=%+v", got.Placement)
+					}
+					raw, _ := json.Marshal(Sandbox{ID: "new-id", Endpoint: endpoint, VCPUCount: 2, MemoryMib: 4096})
+					body = string(raw)
+				} else {
+					execCalls++
+					if req.URL.String() != "https://multihost.aws.superserve.ai/exec" || req.Header.Get("X-Access-Token") != "token" || req.Header.Get("X-API-Key") != "" {
+						t.Fatal("wrong public credential route")
+					}
+					body = `{"stdout":"ok","exit_code":0}`
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: req}, nil
+			})}
+			c := NewClient(h, "https://api.superserve.ai", "api-key", "multihost.aws.superserve.ai")
+			sb, err := c.CreateSandbox(context.Background(), CreateSandboxRequest{Placement: &Placement{Cloud: "aws", Region: "us-east-1"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sb.VCPUCount != 2 || sb.MemoryMib != 4096 {
+				t.Fatal("returned shape lost")
+			}
+			_, err = c.Exec(context.Background(), sb.ID, "token", ExecRequest{Command: "printf ok"})
+			valid := endpoint == "https://multihost.aws.superserve.ai"
+			if (err == nil) != valid || (execCalls == 1) != valid {
+				t.Fatalf("err=%v calls=%d", err, execCalls)
+			}
+		})
+	}
+}
+
+func TestAWSExecDoesNotForwardTokenOnRedirect(t *testing.T) {
+	calls := 0
+	h := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusTemporaryRedirect, Header: http.Header{"Location": []string{"https://foreign.example/exec"}}, Body: io.NopCloser(strings.NewReader("redirect")), Request: req}, nil
+	})}
+	c := NewClient(h, "https://api.superserve.ai", "api-key", "multihost.aws.superserve.ai")
+	c.sandboxEndpoints.Store("new-id", "https://multihost.aws.superserve.ai")
+	if _, err := c.Exec(context.Background(), "new-id", "token", ExecRequest{}); err == nil || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }

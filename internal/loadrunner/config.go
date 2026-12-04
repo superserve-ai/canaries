@@ -83,6 +83,7 @@ var supportedRoutes = map[string]map[string]routingConfig{
 		"us-central1": {APIHost: "api-staging.superserve.ai", PreviewDomain: "staging-sandbox.superserve.ai"},
 	},
 	"production": {
+		"us-east-1":   {APIHost: "api.superserve.ai", PreviewDomain: "multihost.aws.superserve.ai"},
 		"us-central1": {APIHost: "api.superserve.ai", PreviewDomain: "sandbox.superserve.ai"},
 		"us-east4":    {APIHost: "api.superserve.ai", PreviewDomain: "sandbox.superserve.ai", PreviewDomainAliases: []string{"use-sandbox.superserve.ai"}},
 		"us-west2":    {APIHost: "api-usw.superserve.ai", PreviewDomain: "usw-sandbox.superserve.ai", APIHostAliases: []string{"usw-api.superserve.ai"}},
@@ -164,6 +165,9 @@ func Load() (Config, error) {
 	}
 	if cfg.Concurrency <= 0 || cfg.Concurrency > cfg.Operations {
 		return Config{}, errors.New("LOAD_TEST_CONCURRENCY must be positive and no greater than LOAD_TEST_OPERATIONS")
+	}
+	if cfg.Region == "us-east-1" && cfg.Scenario != "create" {
+		return Config{}, errors.New("AWS load tests currently support only the create scenario")
 	}
 	if err := validateRouting(cfg.Environment, cfg.Region, cfg.Target, cfg.APIBaseURL, cfg.PreviewDomain); err != nil {
 		return Config{}, err
