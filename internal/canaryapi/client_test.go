@@ -331,3 +331,23 @@ func TestAWSExecDoesNotForwardTokenOnRedirect(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }
+
+func TestAWSExecAcceptsNormalizedConfiguredGateway(t *testing.T) {
+	for _, domain := range []string{"MULTIHOST.AWS.SUPERSERVE.AI", "multihost.aws.superserve.ai."} {
+		t.Run(domain, func(t *testing.T) {
+			calls := 0
+			h := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.URL.String() != "https://multihost.aws.superserve.ai/exec" {
+					t.Fatalf("wrong URL %s", req.URL)
+				}
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"stdout":"ok","exit_code":0}`)), Request: req}, nil
+			})}
+			c := NewClient(h, "https://api.superserve.ai", "key", domain)
+			c.sandboxEndpoints.Store("new-id", "https://multihost.aws.superserve.ai")
+			if _, err := c.Exec(context.Background(), "new-id", "token", ExecRequest{}); err != nil || calls != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+		})
+	}
+}

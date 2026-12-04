@@ -375,7 +375,7 @@ func (c *Client) Exec(ctx context.Context, sandboxID, accessToken string, req Ex
 	httpClient := c.httpClient
 	if endpoint, ok := c.sandboxEndpoints.Load(sandboxID); ok {
 		u, err := url.Parse(endpoint.(string))
-		if err != nil || u.Scheme != "https" || u.Host != c.previewDomain || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		if err != nil || u.Scheme != "https" || u.Host != strings.ToLower(strings.TrimSuffix(strings.TrimSpace(c.previewDomain), ".")) || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 			return out, errors.New("sandbox endpoint does not match configured gateway")
 		}
 		target = strings.TrimRight(endpoint.(string), "/") + "/exec"
