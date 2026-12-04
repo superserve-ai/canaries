@@ -159,8 +159,10 @@ func setupMockConsoleServer(opts ...*mockServerState) *httptest.Server {
   <button id="create-btn" onclick="document.getElementById('dialog').style.display='block'">Create sandbox</button>
   <table id="sandboxes-table"><thead><tr><th>Name</th><th>Status</th></tr></thead><tbody><tr><td><input type="checkbox" aria-label="Select other-sandbox" />other-sandbox</td><td>Active</td></tr></tbody></table>
 
-  <div id="dialog" role="dialog" style="display:none;">
-    <input type="text" placeholder="my-sandbox" id="name-input" />
+  <div id="dialog" role="dialog" aria-labelledby="create-dialog-title" style="display:none;">
+    <h2 id="create-dialog-title">Create Sandbox</h2>
+    <label for="name-input">Sandbox name <span>*</span></label>
+    <input type="text" id="name-input" value="generated-sandbox-name" />
     <div id="create-err-alert" role="alert" class="text-destructive" style="display:none;">Account quota exceeded. Upgrade required.</div>
     <button type="button" onclick="document.getElementById('advanced').style.display='block'">Advanced Options</button>
     <div id="advanced" style="display:none">
@@ -493,6 +495,17 @@ func TestUIRunnerWithMockServer(t *testing.T) {
 
 	state.Lock()
 	defer state.Unlock()
+	if name, _ := state.createdPayload["name"].(string); !strings.HasPrefix(name, "ui-canary-") {
+		t.Errorf("expected canary name to replace the prefilled name, got %q", name)
+	}
+	if state.createdPayload["timeout_seconds"] != float64(330) || state.createdPayload["auto_delete_seconds"] != float64(300) {
+		t.Errorf("create request lacks safety settings: %v", state.createdPayload)
+	}
+	for key, value := range taggedMetadata {
+		if got := state.createdPayload["metadata"].(map[string]any)[key]; got != value {
+			t.Errorf("creation metadata %s = %v, want %q", key, got, value)
+		}
+	}
 	if state.receivedBypassHeader != "test-bypass-secret-123" {
 		t.Errorf("expected bypass header 'test-bypass-secret-123', got %q", state.receivedBypassHeader)
 	}
