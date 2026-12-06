@@ -366,7 +366,11 @@ type soakFixture struct {
 	publishFailure    func(int) error
 	shortFailure      func(int) error
 	previewFailure    func(port, attempt int) bool
-	deleteFailure     error
+	// previewHook can fail a preview request at the transport (err) or
+	// answer it with a status before the fake server sees it.
+	previewHook   func(request *http.Request) (status int, err error)
+	waits         []time.Duration
+	deleteFailure error
 }
 
 var soakValuePattern = regexp.MustCompile(`"value":([0-9]+)\+([0-9]+)`)
@@ -482,10 +486,20 @@ func newSoakFixture(t *testing.T) *soakFixture {
 		Client: f.client, Metrics: f.steps, Locker: f.lock,
 		Clock: func() time.Time { return f.now },
 		Wait: func(ctx context.Context, delay time.Duration) error {
+			f.waits = append(f.waits, delay)
 			f.now = f.now.Add(delay)
 			return ctx.Err()
 		},
 		HTTP: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if f.previewHook != nil && request.URL.Host == "preview.example" {
+				status, err := f.previewHook(request)
+				if err != nil {
+					return nil, err
+				}
+				if status != 0 {
+					return &http.Response{StatusCode: status, Body: http.NoBody, Header: make(http.Header), Request: request}, nil
+				}
+			}
 			recorder := httptest.NewRecorder()
 			f.serveHTTP(recorder, request)
 			return recorder.Result(), nil
