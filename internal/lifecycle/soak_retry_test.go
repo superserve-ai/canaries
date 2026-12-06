@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -514,5 +515,52 @@ func TestSoakPreviewConnectDoesNotRetryBodyReadReset(t *testing.T) {
 	}
 	if requests.Load() != 1 || waited != 0 {
 		t.Fatalf("body error retried: requests = %d, waited = %s", requests.Load(), waited)
+	}
+}
+
+// TestIsSoakConnectionErrorMatchesProductionResets rebuilds the two logged
+// production resets (East 12-05 soak_preview_connect, execution 6qsll; East
+// 12-06 soak_status, execution cm947) as the Go transport returns them, checks
+// the text matches the logs, and checks both are retried. The same reset
+// without the *url.Error wrapper (a body read) must not retry.
+func TestIsSoakConnectionErrorMatchesProductionResets(t *testing.T) {
+	reset := func(local, remote string) *net.OpError {
+		return &net.OpError{
+			Op: "read", Net: "tcp",
+			Source: net.TCPAddrFromAddrPort(netip.MustParseAddrPort(local)),
+			Addr:   net.TCPAddrFromAddrPort(netip.MustParseAddrPort(remote)),
+			Err:    os.NewSyscallError("read", syscall.ECONNRESET),
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		err    error
+		logged string
+	}{
+		{
+			name: "12-05 preview_connect",
+			err: &url.Error{Op: "Get", URL: "https://18081-a9d66d22-0a86-430b-8c5d-7059e4931fd9.sandbox.superserve.ai/?challenge=e232e2b7-e991-47d8-92f5-d8a91b3973b9",
+				Err: reset("169.254.8.1:36004", "34.8.17.193:443")},
+			logged: `Get "https://18081-a9d66d22-0a86-430b-8c5d-7059e4931fd9.sandbox.superserve.ai/?challenge=e232e2b7-e991-47d8-92f5-d8a91b3973b9": read tcp 169.254.8.1:36004->34.8.17.193:443: read: connection reset by peer`,
+		},
+		{
+			name:   "12-06 status",
+			err:    &url.Error{Op: "Get", URL: "https://api.superserve.ai/sandboxes/sb-soak", Err: reset("169.254.8.1:36606", "34.49.216.194:443")},
+			logged: `Get "https://api.superserve.ai/sandboxes/sb-soak": read tcp 169.254.8.1:36606->34.49.216.194:443: read: connection reset by peer`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.err.Error() != tc.logged {
+				t.Fatalf("error text = %q, want logged %q", tc.err.Error(), tc.logged)
+			}
+			if !isSoakConnectionError(tc.err) {
+				t.Fatalf("production reset %q not retried", tc.logged)
+			}
+			var urlErr *url.Error
+			errors.As(tc.err, &urlErr)
+			if isSoakConnectionError(urlErr.Err) {
+				t.Fatalf("bare body-read reset %q must not retry", urlErr.Err)
+			}
+		})
 	}
 }
