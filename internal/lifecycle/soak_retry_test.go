@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -75,17 +76,17 @@ func TestSoakPreviewConnectRetriesOnceAfterConnectionReset(t *testing.T) {
 	}
 	retryWaits := 0
 	for _, wait := range f.waits {
-		if wait == soakPreviewConnectRetryDelay {
+		if wait == soakConnectionRetryDelay {
 			retryWaits++
 		}
 	}
-	if retryWaits != 1 || soakPreviewConnectRetryDelay < 250*time.Millisecond || soakPreviewConnectRetryDelay > 500*time.Millisecond {
-		t.Fatalf("retry backoff waits = %d with delay %s, want one wait in [250ms, 500ms]", retryWaits, soakPreviewConnectRetryDelay)
+	if retryWaits != 1 || soakConnectionRetryDelay < 250*time.Millisecond || soakConnectionRetryDelay > 500*time.Millisecond {
+		t.Fatalf("retry backoff waits = %d with delay %s, want one wait in [250ms, 500ms]", retryWaits, soakConnectionRetryDelay)
 	}
 	var retryLog map[string]any
 	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
 		var entry map[string]any
-		if json.Unmarshal([]byte(line), &entry) == nil && entry["message"] == "soak preview connection error; retrying once" {
+		if json.Unmarshal([]byte(line), &entry) == nil && entry["message"] == "soak connection error; retrying once" {
 			if retryLog != nil {
 				t.Fatalf("retry logged more than once:\n%s", logs.String())
 			}
@@ -125,7 +126,7 @@ func TestSoakPreviewConnectFailsAfterTwoConnectionResets(t *testing.T) {
 	if connects != 4 {
 		t.Fatalf("preview_connect requests = %d, want 2 for the failing check plus 2 later cycles", connects)
 	}
-	for _, part := range []string{"preview connection failed after one retry", "first attempt:", "first: read tcp", "retry:", "second: read tcp", "connection reset by peer"} {
+	for _, part := range []string{"preview_connect failed after one retry", "first attempt:", "first: read tcp", "retry:", "second: read tcp", "connection reset by peer"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("run error missing %q: %v", part, err)
 		}
@@ -166,7 +167,7 @@ func TestSoakPreviewConnectDoesNotRetryHTTPStatusFailures(t *testing.T) {
 				t.Fatalf("run error = %q, want %q", err, want)
 			}
 			for _, wait := range f.waits {
-				if wait == soakPreviewConnectRetryDelay {
+				if wait == soakConnectionRetryDelay {
 					t.Fatalf("status failure waited for a retry: %v", f.waits)
 				}
 			}
@@ -183,7 +184,7 @@ func (soakTimeoutError) Temporary() bool { return true }
 
 func TestIsSoakConnectionError(t *testing.T) {
 	transport := func(err error) error {
-		return soakPreviewTransportError{err: &urlError{err}}
+		return &url.Error{Op: "Get", URL: "https://preview.example/", Err: err}
 	}
 	cases := []struct {
 		name string
@@ -204,6 +205,7 @@ func TestIsSoakConnectionError(t *testing.T) {
 		{"content mismatch", errors.New("preview returned a different process identity or stale response"), false},
 		{"truncated body", io.ErrUnexpectedEOF, false},
 		{"bare reset outside transport", connectionReset(), false},
+		{"api status 502", fmt.Errorf("wrapped: %w", &canaryapi.HTTPStatusError{Method: "GET", Path: "/sandboxes/sb", StatusCode: 502, Body: "connection reset by peer"}), false},
 	}
 	for _, tc := range cases {
 		if got := isSoakConnectionError(tc.err); got != tc.want {
@@ -211,12 +213,6 @@ func TestIsSoakConnectionError(t *testing.T) {
 		}
 	}
 }
-
-// urlError mimics *url.Error wrapping without importing net/url's Op/URL text.
-type urlError struct{ err error }
-
-func (e *urlError) Error() string { return `Get "https://preview.example/": ` + e.err.Error() }
-func (e *urlError) Unwrap() error { return e.err }
 
 // TestSoakPreviewConnectRetriesRealConnectionFailures drives a real
 // http.Client against a server that aborts the first connection, so the
@@ -268,9 +264,255 @@ func TestSoakPreviewConnectRetriesRealConnectionFailures(t *testing.T) {
 			if err := runner.checkSoakPreviewConnect(context.Background(), "sb", 18081, token, identity); err != nil {
 				t.Fatalf("retry after a real %s should pass: %v", tc.name, err)
 			}
-			if requests.Load() != 2 || waited != soakPreviewConnectRetryDelay {
+			if requests.Load() != 2 || waited != soakConnectionRetryDelay {
 				t.Fatalf("requests = %d, waited = %s; want 2 requests and one retry delay", requests.Load(), waited)
 			}
 		})
+	}
+}
+
+// failCycleStatus makes GetSandbox calls from the soak status check fail
+// with the error that fail returns for the nth such call. Status checks are
+// the only GetSandbox calls once the first cycle has activated the sandbox,
+// so only calls in cycles 2 and 3 are counted.
+func (f *soakFixture) failCycleStatus(fail func(call int) error) *int {
+	calls := 0
+	get := f.client.getSandboxFn
+	f.client.getSandboxFn = func(ctx context.Context, id string) (canaryapi.Sandbox, error) {
+		if f.activateCalls >= 1 {
+			calls++
+			if err := fail(calls); err != nil {
+				return canaryapi.Sandbox{}, err
+			}
+		}
+		return get(ctx, id)
+	}
+	return &calls
+}
+
+func apiReset(id string) error {
+	return &url.Error{Op: "Get", URL: "https://api.superserve.ai/sandboxes/" + id, Err: connectionReset()}
+}
+
+func TestSoakStatusRetriesOnceAfterConnectionReset(t *testing.T) {
+	logs := captureSoakLogs(t)
+	f := newSoakFixture(t)
+	calls := f.failCycleStatus(func(call int) error {
+		if call == 1 {
+			return apiReset("sb-soak")
+		}
+		return nil
+	})
+	if err := f.runner.Run(context.Background()); err != nil {
+		t.Fatalf("one reset followed by a successful retry must pass: %v", err)
+	}
+	// Cycles 2 and 3 plus one retry.
+	if *calls != 3 {
+		t.Fatalf("status requests in cycles 2-3 = %d, want 3", *calls)
+	}
+	f.wantSummary("passed · 3 check cycles", "🟢 Status checks: 3/3 succeeded (100.0%)")
+	if f.steps.count("soak_status", "success") != 3 || f.steps.count("soak_status", "failure") != 0 {
+		t.Fatalf("status metrics = %v", f.steps.steps)
+	}
+	retries := 0
+	for _, wait := range f.waits {
+		if wait == soakConnectionRetryDelay {
+			retries++
+		}
+	}
+	if retries != 1 {
+		t.Fatalf("retry waits = %d, want 1 (%v)", retries, f.waits)
+	}
+	var retryLog map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var entry map[string]any
+		if json.Unmarshal([]byte(line), &entry) == nil && entry["message"] == "soak connection error; retrying once" {
+			if retryLog != nil {
+				t.Fatalf("retry logged more than once:\n%s", logs.String())
+			}
+			retryLog = entry
+		}
+	}
+	if retryLog == nil || retryLog["operation"] != "status" || retryLog["region"] != "us-central1" || retryLog["sandbox_id"] != "sb-soak" ||
+		!strings.Contains(fmt.Sprint(retryLog["error"]), "connection reset by peer") {
+		t.Fatalf("status retry log lacks the original error or context: %v\n%s", retryLog, logs.String())
+	}
+	if _, ok := retryLog["port"]; ok {
+		t.Fatalf("status retry log must not carry a preview port: %v", retryLog)
+	}
+}
+
+func TestSoakStatusFailsAfterTwoConnectionResets(t *testing.T) {
+	f := newSoakFixture(t)
+	calls := f.failCycleStatus(func(call int) error {
+		switch call {
+		case 1:
+			return fmt.Errorf("first: %w", apiReset("sb-soak"))
+		case 2:
+			return fmt.Errorf("second: %w", &url.Error{Op: "Get", URL: "https://api.superserve.ai/sandboxes/sb-soak", Err: io.ErrUnexpectedEOF})
+		}
+		return nil
+	})
+	err := f.runner.Run(context.Background())
+	if err == nil {
+		t.Fatal("a failure on the retry must fail the run")
+	}
+	// The failing check makes exactly two requests; cycle 3 makes one.
+	if *calls != 3 {
+		t.Fatalf("status requests in cycles 2-3 = %d, want 3", *calls)
+	}
+	for _, part := range []string{"status failed after one retry", "first attempt: first:", "connection reset by peer", "retry: second:", "unexpected EOF"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("run error missing %q: %v", part, err)
+		}
+	}
+	if !errors.Is(err, syscall.ECONNRESET) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("run error no longer wraps both causes: %v", err)
+	}
+	f.wantSummary("failed · 3 check cycles", "🟠 Status checks: 2/3 succeeded (66.7%)", "Failed step: `soak_status`")
+	if got := f.steps.count("soak_status", "failure"); got != 1 {
+		t.Fatalf("status failure metric = %d, want 1", got)
+	}
+}
+
+func TestSoakStatusDoesNotRetryStatusOrBodyFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"503", &canaryapi.HTTPStatusError{Method: "GET", Path: "/sandboxes/sb-soak", StatusCode: 503, Body: "unavailable"}},
+		{"404", &canaryapi.HTTPStatusError{Method: "GET", Path: "/sandboxes/sb-soak", StatusCode: 404, Body: "not found"}},
+		{"truncated body", io.ErrUnexpectedEOF},
+		{"body reset", connectionReset()},
+		{"bad json", &json.SyntaxError{Offset: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSoakFixture(t)
+			calls := f.failCycleStatus(func(call int) error {
+				if call == 1 {
+					return tc.err
+				}
+				return nil
+			})
+			err := f.runner.Run(context.Background())
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("run error = %v, want the original %v", err, tc.err)
+			}
+			if *calls != 2 {
+				t.Fatalf("status requests in cycles 2-3 = %d, want 2 (no retry)", *calls)
+			}
+			if strings.Contains(err.Error(), "after one retry") {
+				t.Fatalf("status failure was retried: %v", err)
+			}
+			for _, wait := range f.waits {
+				if wait == soakConnectionRetryDelay {
+					t.Fatalf("status failure waited for a retry: %v", f.waits)
+				}
+			}
+			f.wantSummary("Status checks: 2/3 succeeded (66.7%)", "Failed step: `soak_status`")
+		})
+	}
+}
+
+// TestSoakStatusRetriesRealConnectionReset drives the real API client against
+// a server that resets the first connection, and checks that a reset while
+// reading the response body is not retried.
+func TestSoakStatusRetriesRealConnectionReset(t *testing.T) {
+	var requests atomic.Int32
+	var mode atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		n := requests.Add(1)
+		switch {
+		case mode.Load() == "reset-first" && n == 1:
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = conn.(*net.TCPConn).SetLinger(0)
+			_ = conn.Close()
+		case mode.Load() == "reset-body":
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"id\":\"sb\",")
+			_ = buf.Flush()
+			_ = conn.(*net.TCPConn).SetLinger(0)
+			_ = conn.Close()
+		default:
+			_ = json.NewEncoder(w).Encode(canaryapi.Sandbox{ID: "sb", Status: "active"})
+		}
+	}))
+	defer server.Close()
+	var waited time.Duration
+	runner := Runner{
+		Config: config.Config{Region: "us-east4", Target: "production-us-east4"},
+		Client: canaryapi.NewClient(server.Client(), server.URL, "key", "preview.example"),
+		Wait: func(ctx context.Context, delay time.Duration) error {
+			waited += delay
+			return ctx.Err()
+		},
+	}
+
+	mode.Store("reset-first")
+	current, err := runner.checkSoakStatus(context.Background(), "sb")
+	if err != nil || current.Status != "active" {
+		t.Fatalf("retry after a real reset should pass: %+v, %v", current, err)
+	}
+	if requests.Load() != 2 || waited != soakConnectionRetryDelay {
+		t.Fatalf("requests = %d, waited = %s; want 2 requests and one retry delay", requests.Load(), waited)
+	}
+
+	mode.Store("reset-body")
+	requests.Store(0)
+	waited = 0
+	if _, err := runner.checkSoakStatus(context.Background(), "sb"); err == nil {
+		t.Fatal("a reset while reading the status body must fail")
+	} else if isSoakConnectionError(err) {
+		t.Fatalf("body read error %v classified as connection-level", err)
+	}
+	if requests.Load() != 1 || waited != 0 {
+		t.Fatalf("body error retried: requests = %d, waited = %s", requests.Load(), waited)
+	}
+}
+
+// TestSoakPreviewConnectDoesNotRetryBodyReadReset checks that a reset after
+// the preview response headers arrive is a body error and is not retried.
+func TestSoakPreviewConnectDoesNotRetryBodyReadReset(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"instance_id\":")
+		_ = buf.Flush()
+		_ = conn.(*net.TCPConn).SetLinger(0)
+		_ = conn.Close()
+	}))
+	defer server.Close()
+	client := &soakFakeClient{fakeClient: &fakeClient{}}
+	client.previewURLFn = func(string, int) string { return server.URL }
+	waited := time.Duration(0)
+	runner := Runner{
+		Config: config.Config{PreviewTimeout: 5 * time.Second},
+		Client: client,
+		HTTP:   server.Client(),
+		Wait: func(ctx context.Context, delay time.Duration) error {
+			waited += delay
+			return ctx.Err()
+		},
+	}
+	identity := soakIdentity{InstanceID: "original-process", PID: 42, StartedAt: "startup-time"}
+	token := canaryapi.PreviewToken{Token: "private", Header: "X-Superserve-Preview-Token"}
+	if err := runner.checkSoakPreviewConnect(context.Background(), "sb", 18081, token, identity); err == nil {
+		t.Fatal("a reset while reading the preview body must fail")
+	}
+	if requests.Load() != 1 || waited != 0 {
+		t.Fatalf("body error retried: requests = %d, waited = %s", requests.Load(), waited)
 	}
 }

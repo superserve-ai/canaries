@@ -26,9 +26,10 @@ var soakServerScript []byte
 
 const soakServerPath = "/tmp/canary-soak/server.py"
 
-// soakPreviewConnectRetryDelay is the pause before the single preview_connect
-// retry. The load balancer resets seen in production clear within tens of ms.
-const soakPreviewConnectRetryDelay = 300 * time.Millisecond
+// soakConnectionRetryDelay is the pause before the single status or
+// preview_connect retry. The load balancer resets seen in production clear
+// within tens of ms.
+const soakConnectionRetryDelay = 300 * time.Millisecond
 
 // These are optional capabilities so the other lifecycle clients retain their
 // existing contract. The public API client implements all three.
@@ -327,7 +328,7 @@ for attempt in range(100):
 
 func (r Runner) soakCycle(ctx context.Context, client soakClient, sb *canaryapi.Sandbox, originalToken canaryapi.PreviewToken, identity soakIdentity, s *soakSummary) {
 	r.soakAttempt(ctx, s, "status", func(ctx context.Context) error {
-		current, err := r.Client.GetSandbox(ctx, sb.ID)
+		current, err := r.checkSoakStatus(ctx, sb.ID)
 		if err == nil && current.Status == "paused" && s.SeenActive {
 			s.IdlePauses++
 			s.SeenActive = false
@@ -346,8 +347,8 @@ func (r Runner) soakCycle(ctx context.Context, client soakClient, sb *canaryapi.
 		return err
 	})
 	// Preview checks remain actual attempts even if activation failed; they may
-	// expose a different failure mode. Only preview_connect retries, once, and
-	// only on a connection-level error (see checkSoakPreviewConnect).
+	// expose a different failure mode. Only status and preview_connect retry,
+	// once, and only on a connection-level error (see retrySoakConnectionOnce).
 	r.soakAttempt(ctx, s, "connect", func(ctx context.Context) error {
 		return r.checkSoakPreview(ctx, sb.ID, r.Config.PreviewPort, originalToken, identity, http.StatusOK)
 	})
@@ -454,7 +455,7 @@ func (r Runner) checkSoakPreview(ctx context.Context, sandboxID string, port int
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return soakPreviewTransportError{err: err}
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != wantStatus {
@@ -465,11 +466,6 @@ func (r Runner) checkSoakPreview(ctx context.Context, sandboxID string, port int
 	}
 	var current soakIdentity
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&current); err != nil {
-		// A reset while reading the body is a connection failure. A short or
-		// malformed body is a content failure, so only the reset is marked.
-		if isConnectionReset(err) {
-			return soakPreviewTransportError{err: err}
-		}
 		return err
 	}
 	if !identity.same(current) || current.Challenge != challenge {
@@ -478,51 +474,68 @@ func (r Runner) checkSoakPreview(ctx context.Context, sandboxID string, port int
 	return nil
 }
 
-// checkSoakPreviewConnect runs the temporary preview check and retries it
-// exactly once, after a short pause, when the first attempt failed at the
-// connection level. HTTP status and content failures are never retried.
+// checkSoakStatus fetches the sandbox and retries once on a connection-level
+// error (see retrySoakConnectionOnce).
+func (r Runner) checkSoakStatus(ctx context.Context, sandboxID string) (canaryapi.Sandbox, error) {
+	var current canaryapi.Sandbox
+	err := r.retrySoakConnectionOnce(ctx, "status", sandboxID, 0, func() error {
+		var err error
+		current, err = r.Client.GetSandbox(ctx, sandboxID)
+		return err
+	})
+	return current, err
+}
+
+// checkSoakPreviewConnect runs the temporary preview check and retries once on
+// a connection-level error (see retrySoakConnectionOnce).
 func (r Runner) checkSoakPreviewConnect(ctx context.Context, sandboxID string, port int, token canaryapi.PreviewToken, identity soakIdentity) error {
-	first := r.checkSoakPreview(ctx, sandboxID, port, token, identity, http.StatusOK)
+	return r.retrySoakConnectionOnce(ctx, "preview_connect", sandboxID, port, func() error {
+		return r.checkSoakPreview(ctx, sandboxID, port, token, identity, http.StatusOK)
+	})
+}
+
+// retrySoakConnectionOnce runs check and, when it fails at the connection
+// level, logs the error and runs it exactly once more after a short pause.
+// HTTP status, body, and content failures are never retried. Both attempts
+// share the caller's soakAttempt deadline, so the check still counts once.
+func (r Runner) retrySoakConnectionOnce(ctx context.Context, operation, sandboxID string, port int, check func() error) error {
+	first := check()
 	if first == nil || !isSoakConnectionError(first) {
 		return first
 	}
-	log.Warn().Err(first).
-		Str("operation", "preview_connect").
+	event := log.Warn().Err(first).
+		Str("operation", operation).
 		Str("target", r.Config.Target).
 		Str("environment", r.Config.Environment).
 		Str("region", r.Config.Region).
-		Str("sandbox_id", sandboxID).
-		Int("port", port).
-		Dur("retry_delay", soakPreviewConnectRetryDelay).
-		Msg("soak preview connection error; retrying once")
-	if err := r.waitSoak(ctx, soakPreviewConnectRetryDelay); err != nil {
+		Str("sandbox_id", sandboxID)
+	if port > 0 {
+		event = event.Int("port", port)
+	}
+	event.Dur("retry_delay", soakConnectionRetryDelay).Msg("soak connection error; retrying once")
+	if err := r.waitSoak(ctx, soakConnectionRetryDelay); err != nil {
 		return fmt.Errorf("%w (retry not attempted: %w)", first, err)
 	}
-	if second := r.checkSoakPreview(ctx, sandboxID, port, token, identity, http.StatusOK); second != nil {
-		return fmt.Errorf("preview connection failed after one retry: first attempt: %w; retry: %w", first, second)
+	if second := check(); second != nil {
+		return fmt.Errorf("%s failed after one retry: first attempt: %w; retry: %w", operation, first, second)
 	}
 	return nil
 }
 
-// soakPreviewTransportError marks an error raised while connecting to or
-// reading from the preview endpoint, as opposed to a status or content failure.
-type soakPreviewTransportError struct{ err error }
-
-func (e soakPreviewTransportError) Error() string { return e.err.Error() }
-func (e soakPreviewTransportError) Unwrap() error { return e.err }
-
-// isSoakConnectionError reports whether err is a connection-level preview
-// failure worth one retry: connection reset by peer, unexpected EOF, or a dial
-// timeout. Expired or canceled check contexts are not retried.
+// isSoakConnectionError reports whether err is a connection-level failure
+// worth one retry: connection reset by peer, EOF/unexpected EOF, or a dial
+// timeout. Only errors returned by http.Client.Do (*url.Error) qualify, so
+// HTTP status errors, response body read or decode errors, and content
+// mismatches never retry. Expired or canceled contexts do not retry.
 func isSoakConnectionError(err error) bool {
-	var transport soakPreviewTransportError
-	if !errors.As(err, &transport) {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
 		return false
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	if isConnectionReset(err) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
 	var opErr *net.OpError
@@ -530,11 +543,7 @@ func isSoakConnectionError(err error) bool {
 		return true
 	}
 	lower := strings.ToLower(err.Error())
-	return strings.Contains(lower, "unexpected eof") || strings.HasSuffix(lower, ": eof")
-}
-
-func isConnectionReset(err error) bool {
-	return errors.Is(err, syscall.ECONNRESET) || strings.Contains(strings.ToLower(err.Error()), "connection reset by peer")
+	return strings.Contains(lower, "connection reset by peer") || strings.Contains(lower, "unexpected eof") || strings.HasSuffix(lower, ": eof")
 }
 
 func (s *soakSummary) report(target string, res RunResult) string {
