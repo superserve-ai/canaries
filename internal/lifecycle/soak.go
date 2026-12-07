@@ -26,7 +26,7 @@ var soakServerScript []byte
 
 const soakServerPath = "/tmp/canary-soak/server.py"
 
-// soakConnectionRetryDelay is the pause before the single status or
+// soakConnectionRetryDelay is the pause before the single status, connect, or
 // preview_connect retry. The load balancer resets seen in production clear
 // within tens of ms.
 const soakConnectionRetryDelay = 300 * time.Millisecond
@@ -347,10 +347,11 @@ func (r Runner) soakCycle(ctx context.Context, client soakClient, sb *canaryapi.
 		return err
 	})
 	// Preview checks remain actual attempts even if activation failed; they may
-	// expose a different failure mode. Only status and preview_connect retry,
-	// once, and only on a connection-level error (see retrySoakConnectionOnce).
+	// expose a different failure mode. Only status, connect, and
+	// preview_connect retry, once, and only on a connection-level error (see
+	// retrySoakConnectionOnce).
 	r.soakAttempt(ctx, s, "connect", func(ctx context.Context) error {
-		return r.checkSoakPreview(ctx, sb.ID, r.Config.PreviewPort, originalToken, identity, http.StatusOK)
+		return r.checkSoakPreviewConnect(ctx, "connect", sb.ID, r.Config.PreviewPort, originalToken, identity)
 	})
 	churnPort := r.Config.PreviewPort + 1
 	created := r.soakAttempt(ctx, s, "preview_create", func(ctx context.Context) error {
@@ -366,7 +367,7 @@ func (r Runner) soakCycle(ctx context.Context, client soakClient, sb *canaryapi.
 		})
 		if tokenErr == nil {
 			r.soakAttempt(ctx, s, "preview_connect", func(ctx context.Context) error {
-				return r.checkSoakPreviewConnect(ctx, sb.ID, churnPort, token, identity)
+				return r.checkSoakPreviewConnect(ctx, "preview_connect", sb.ID, churnPort, token, identity)
 			})
 		} else {
 			r.soakSkip(ctx, s, "preview_connect")
@@ -486,10 +487,11 @@ func (r Runner) checkSoakStatus(ctx context.Context, sandboxID string) (canaryap
 	return current, err
 }
 
-// checkSoakPreviewConnect runs the temporary preview check and retries once on
-// a connection-level error (see retrySoakConnectionOnce).
-func (r Runner) checkSoakPreviewConnect(ctx context.Context, sandboxID string, port int, token canaryapi.PreviewToken, identity soakIdentity) error {
-	return r.retrySoakConnectionOnce(ctx, "preview_connect", sandboxID, port, func() error {
+// checkSoakPreviewConnect runs an authenticated preview check (the original
+// preview for connect, the temporary one for preview_connect) and retries once
+// on a connection-level error (see retrySoakConnectionOnce).
+func (r Runner) checkSoakPreviewConnect(ctx context.Context, operation, sandboxID string, port int, token canaryapi.PreviewToken, identity soakIdentity) error {
+	return r.retrySoakConnectionOnce(ctx, operation, sandboxID, port, func() error {
 		return r.checkSoakPreview(ctx, sandboxID, port, token, identity, http.StatusOK)
 	})
 }
