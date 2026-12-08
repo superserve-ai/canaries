@@ -518,10 +518,11 @@ func TestSoakPreviewConnectDoesNotRetryBodyReadReset(t *testing.T) {
 	}
 }
 
-// TestIsSoakConnectionErrorMatchesProductionResets rebuilds the three logged
+// TestIsSoakConnectionErrorMatchesProductionResets rebuilds the four logged
 // production resets (East 12-05 soak_preview_connect, execution 6qsll; East
 // 12-06 soak_status, execution cm947; East 12-07 soak_connect, execution
-// cfqs5) as the Go transport returns them, checks
+// cfqs5; East 12-08 soak_short_task, execution c8xn2) as the Go transport
+// returns them, checks
 // the text matches the logs, and checks both are retried. The same reset
 // without the *url.Error wrapper (a body read) must not retry.
 func TestIsSoakConnectionErrorMatchesProductionResets(t *testing.T) {
@@ -543,6 +544,11 @@ func TestIsSoakConnectionErrorMatchesProductionResets(t *testing.T) {
 			err: &url.Error{Op: "Get", URL: "https://18081-a9d66d22-0a86-430b-8c5d-7059e4931fd9.sandbox.superserve.ai/?challenge=e232e2b7-e991-47d8-92f5-d8a91b3973b9",
 				Err: reset("169.254.8.1:36004", "34.8.17.193:443")},
 			logged: `Get "https://18081-a9d66d22-0a86-430b-8c5d-7059e4931fd9.sandbox.superserve.ai/?challenge=e232e2b7-e991-47d8-92f5-d8a91b3973b9": read tcp 169.254.8.1:36004->34.8.17.193:443: read: connection reset by peer`,
+		},
+		{
+			name:   "12-08 short_task",
+			err:    &url.Error{Op: "Post", URL: "https://sandbox.superserve.ai/exec", Err: reset("169.254.8.1:47964", "34.8.17.193:443")},
+			logged: `Post "https://sandbox.superserve.ai/exec": read tcp 169.254.8.1:47964->34.8.17.193:443: read: connection reset by peer`,
 		},
 		{
 			name: "12-07 connect",
@@ -695,5 +701,233 @@ func TestSoakConnectDoesNotRetryHTTPStatusFailures(t *testing.T) {
 			}
 			f.wantSummary("Original preview connections: 2/3 succeeded (66.7%)", "Failed step: `soak_connect`")
 		})
+	}
+}
+
+// isShortTask reports whether an exec request is the per-cycle short task, not
+// the server start or readiness command.
+func isShortTask(request canaryapi.ExecRequest) bool {
+	return !strings.Contains(request.Command, "subprocess.Popen") && !strings.Contains(request.Command, "for attempt in range")
+}
+
+// overrideShortTask lets a test answer the nth short-task exec itself. When
+// answer returns handled=false the fixture's normal exec runs.
+func (f *soakFixture) overrideShortTask(answer func(call int) (canaryapi.ExecResult, error, bool)) *int {
+	calls := 0
+	exec := f.client.execFn
+	f.client.execFn = func(ctx context.Context, id, token string, request canaryapi.ExecRequest) (canaryapi.ExecResult, error) {
+		if isShortTask(request) {
+			calls++
+			if out, err, handled := answer(calls); handled {
+				return out, err
+			}
+		}
+		return exec(ctx, id, token, request)
+	}
+	return &calls
+}
+
+func execReset() error {
+	return &url.Error{Op: "Post", URL: "https://sandbox.superserve.ai/exec", Err: connectionReset()}
+}
+
+func TestSoakShortTaskRetriesOnceAfterConnectionReset(t *testing.T) {
+	logs := captureSoakLogs(t)
+	f := newSoakFixture(t)
+	calls := f.overrideShortTask(func(call int) (canaryapi.ExecResult, error, bool) {
+		if call == 1 {
+			return canaryapi.ExecResult{}, execReset(), true
+		}
+		return canaryapi.ExecResult{}, nil, false
+	})
+	if err := f.runner.Run(context.Background()); err != nil {
+		t.Fatalf("one reset followed by a successful retry must pass: %v", err)
+	}
+	if *calls != 4 {
+		t.Fatalf("short-task requests = %d, want 4 (3 cycles plus one retry)", *calls)
+	}
+	f.wantSummary("passed · 3 check cycles", "🟢 Short tasks: 3/3 succeeded (100.0%)", "Same process: 3 verified, 0 changed, 0 unknown")
+	if f.steps.count("soak_short_task", "success") != 3 || f.steps.count("soak_short_task", "failure") != 0 {
+		t.Fatalf("short_task metrics = %v", f.steps.steps)
+	}
+	retries := 0
+	for _, wait := range f.waits {
+		if wait == soakConnectionRetryDelay {
+			retries++
+		}
+	}
+	if retries != 1 {
+		t.Fatalf("retry waits = %d, want 1 (%v)", retries, f.waits)
+	}
+	var retryLog map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var entry map[string]any
+		if json.Unmarshal([]byte(line), &entry) == nil && entry["message"] == "soak connection error; retrying once" {
+			if retryLog != nil {
+				t.Fatalf("retry logged more than once:\n%s", logs.String())
+			}
+			retryLog = entry
+		}
+	}
+	if retryLog == nil || retryLog["operation"] != "short_task" || retryLog["region"] != "us-central1" || retryLog["sandbox_id"] != "sb-soak" ||
+		!strings.Contains(fmt.Sprint(retryLog["error"]), "connection reset by peer") {
+		t.Fatalf("short_task retry log lacks the original error or context: %v\n%s", retryLog, logs.String())
+	}
+}
+
+func TestSoakShortTaskFailsAfterTwoConnectionResets(t *testing.T) {
+	f := newSoakFixture(t)
+	calls := f.overrideShortTask(func(call int) (canaryapi.ExecResult, error, bool) {
+		switch call {
+		case 1:
+			return canaryapi.ExecResult{}, fmt.Errorf("first: %w", execReset()), true
+		case 2:
+			return canaryapi.ExecResult{}, fmt.Errorf("second: %w", execReset()), true
+		}
+		return canaryapi.ExecResult{}, nil, false
+	})
+	err := f.runner.Run(context.Background())
+	if err == nil {
+		t.Fatal("a reset on the retry must fail the run")
+	}
+	if *calls != 4 {
+		t.Fatalf("short-task requests = %d, want 2 for the failing check plus 2 later cycles", *calls)
+	}
+	for _, part := range []string{"short_task failed after one retry", "first attempt: first: Post", "retry: second: Post", "connection reset by peer"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("run error missing %q: %v", part, err)
+		}
+	}
+	if !errors.Is(err, syscall.ECONNRESET) {
+		t.Errorf("run error no longer wraps the connection reset: %v", err)
+	}
+	f.wantSummary("failed · 3 check cycles", "🟠 Short tasks: 2/3 succeeded (66.7%)", "Failed step: `soak_short_task`", "Same process: 2 verified, 0 changed, 1 unknown")
+	if got := f.steps.count("soak_short_task", "failure"); got != 1 {
+		t.Fatalf("short_task failure metric = %d, want 1", got)
+	}
+}
+
+func TestSoakShortTaskDoesNotRetryStatusExitOrBodyFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		out     canaryapi.ExecResult
+		err     error
+		wantErr string
+	}{
+		{name: "502", err: &canaryapi.HTTPStatusError{Method: "POST", Path: "/exec", StatusCode: 502, Body: "bad gateway"}, wantErr: "POST /exec: unexpected status 502: bad gateway"},
+		{name: "non-zero exit", out: canaryapi.ExecResult{ExitCode: 1, Stderr: "boom"}, wantErr: "command failed: exit=1 stderr=boom"},
+		{name: "bad stdout json", out: canaryapi.ExecResult{Stdout: "not json"}, wantErr: "invalid character 'o' in literal null (expecting 'u')"},
+		{name: "challenge mismatch", out: canaryapi.ExecResult{Stdout: `{"value":0,"server":{"instance_id":"x","pid":1,"started_at":"y","challenge":"stale"}}`}, wantErr: "short task returned unexpected computation or server response"},
+		{name: "exec response body reset", err: connectionReset(), wantErr: "connection reset by peer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSoakFixture(t)
+			calls := f.overrideShortTask(func(call int) (canaryapi.ExecResult, error, bool) {
+				if call == 1 {
+					return tc.out, tc.err, true
+				}
+				return canaryapi.ExecResult{}, nil, false
+			})
+			err := f.runner.Run(context.Background())
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("run error = %v, want %q", err, tc.wantErr)
+			}
+			if strings.Contains(err.Error(), "after one retry") {
+				t.Fatalf("short_task failure was retried: %v", err)
+			}
+			if *calls != 3 {
+				t.Fatalf("short-task requests = %d, want 3 (one per cycle, no retry)", *calls)
+			}
+			for _, wait := range f.waits {
+				if wait == soakConnectionRetryDelay {
+					t.Fatalf("short_task failure waited for a retry: %v", f.waits)
+				}
+			}
+			f.wantSummary("Short tasks: 2/3 succeeded (66.7%)", "Failed step: `soak_short_task`")
+		})
+	}
+}
+
+// TestSoakShortTaskExecErrorTypeFromRealClient drives the real canaryapi
+// client's Exec against a TLS server. A reset before any response must reach
+// the soak loop as a *url.Error and retry; a reset after the response headers
+// is a body decode error and must not retry.
+func TestSoakShortTaskExecErrorTypeFromRealClient(t *testing.T) {
+	var requests atomic.Int32
+	var mode atomic.Value
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		n := requests.Add(1)
+		if request.URL.Path != "/exec" || request.Method != http.MethodPost {
+			t.Errorf("unexpected request %s %s", request.Method, request.URL.Path)
+		}
+		abort := func(prefix string) {
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if prefix != "" {
+				_, _ = buf.WriteString(prefix)
+				_ = buf.Flush()
+			}
+			if tlsConn, ok := conn.(interface{ NetConn() net.Conn }); ok {
+				_ = tlsConn.NetConn().(*net.TCPConn).SetLinger(0)
+			}
+			_ = conn.Close()
+		}
+		switch {
+		case mode.Load() == "reset-first" && n == 1:
+			abort("")
+		case mode.Load() == "reset-body":
+			abort("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"stdout\":")
+		default:
+			_ = json.NewEncoder(w).Encode(canaryapi.ExecResult{Stdout: "ok"})
+		}
+	}))
+	defer server.Close()
+	host := strings.TrimPrefix(server.URL, "https://")
+	client := canaryapi.NewClient(server.Client(), "https://api.invalid", "key", host)
+	var waited time.Duration
+	runner := Runner{
+		Config: config.Config{Region: "us-east4", Target: "production-us-east4"},
+		Client: client,
+		Wait: func(ctx context.Context, delay time.Duration) error {
+			waited += delay
+			return ctx.Err()
+		},
+	}
+	execOnce := func() (canaryapi.ExecResult, error) {
+		return client.Exec(context.Background(), "sb", "token", canaryapi.ExecRequest{Command: "true"})
+	}
+
+	mode.Store("reset-first")
+	_, err := execOnce()
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || urlErr.Op != "Post" || !isSoakConnectionError(err) {
+		t.Fatalf("pre-response reset from Exec = %T %v; want a retryable *url.Error", err, err)
+	}
+	requests.Store(0)
+	var out canaryapi.ExecResult
+	err = runner.retrySoakConnectionOnce(context.Background(), "short_task", "sb", 0, func() error {
+		var err error
+		out, err = execOnce()
+		return err
+	})
+	if err != nil || out.Stdout != "ok" || requests.Load() != 2 || waited != soakConnectionRetryDelay {
+		t.Fatalf("retry after a real reset: out=%+v err=%v requests=%d waited=%s", out, err, requests.Load(), waited)
+	}
+
+	mode.Store("reset-body")
+	requests.Store(0)
+	waited = 0
+	err = runner.retrySoakConnectionOnce(context.Background(), "short_task", "sb", 0, func() error {
+		_, err := execOnce()
+		return err
+	})
+	if err == nil || errors.As(err, &urlErr) || isSoakConnectionError(err) {
+		t.Fatalf("body reset from Exec = %T %v; want a non-retryable body error", err, err)
+	}
+	if requests.Load() != 1 || waited != 0 {
+		t.Fatalf("body error retried: requests = %d, waited = %s", requests.Load(), waited)
 	}
 }

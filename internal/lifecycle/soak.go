@@ -26,8 +26,8 @@ var soakServerScript []byte
 
 const soakServerPath = "/tmp/canary-soak/server.py"
 
-// soakConnectionRetryDelay is the pause before the single status, connect, or
-// preview_connect retry. The load balancer resets seen in production clear
+// soakConnectionRetryDelay is the pause before the single status, connect,
+// preview_connect, or short_task retry. The load balancer resets seen in production clear
 // within tens of ms.
 const soakConnectionRetryDelay = 300 * time.Millisecond
 
@@ -347,9 +347,9 @@ func (r Runner) soakCycle(ctx context.Context, client soakClient, sb *canaryapi.
 		return err
 	})
 	// Preview checks remain actual attempts even if activation failed; they may
-	// expose a different failure mode. Only status, connect, and
-	// preview_connect retry, once, and only on a connection-level error (see
-	// retrySoakConnectionOnce).
+	// expose a different failure mode. Only status, connect, preview_connect,
+	// and the short_task request retry, once, and only on a connection-level
+	// error (see retrySoakConnectionOnce).
 	r.soakAttempt(ctx, s, "connect", func(ctx context.Context) error {
 		return r.checkSoakPreviewConnect(ctx, "connect", sb.ID, r.Config.PreviewPort, originalToken, identity)
 	})
@@ -399,7 +399,15 @@ func (r Runner) soakCycle(ctx context.Context, client soakClient, sb *canaryapi.
 	var current soakIdentity
 	err := r.soakAttempt(ctx, s, "short_task", func(ctx context.Context) error {
 		command := fmt.Sprintf(`python3 -c 'import json,urllib.request; print(json.dumps({"value":%d+%d,"server":json.load(urllib.request.urlopen("http://127.0.0.1:%d/?challenge=%s",timeout=5))}))'`, left, right, r.Config.PreviewPort, challenge)
-		out, err := r.Client.Exec(ctx, sb.ID, sb.AccessToken, canaryapi.ExecRequest{Command: command, TimeoutS: int(r.Config.CommandTimeout.Seconds())})
+		// Only the request retries; exit-code, JSON, and challenge checks below
+		// run once on the final response. The command is a pure computation
+		// with a fresh challenge, so a second run has no side effect.
+		var out canaryapi.ExecResult
+		err := r.retrySoakConnectionOnce(ctx, "short_task", sb.ID, 0, func() error {
+			var err error
+			out, err = r.Client.Exec(ctx, sb.ID, sb.AccessToken, canaryapi.ExecRequest{Command: command, TimeoutS: int(r.Config.CommandTimeout.Seconds())})
+			return err
+		})
 		if err != nil {
 			return err
 		}
