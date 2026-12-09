@@ -7,8 +7,8 @@
       "selector": "docs-lifecycle-search",
       "status": "pending_fix",
       "scheduled": false,
-      "issue_url": null,
-      "issue_link_status": "Ember must deduplicate or create the linked issue; URL not yet supplied",
+      "issue_url": "https://linear.app/superserve/issue/SS-936/public-docs-search-omits-lifecycle-guide-for-lifecycle-query",
+      "issue_link_status": "Verified Ember owned-channel receipt 1796857003.956199; no deployed fix receipt",
       "owner": "Ember (a52aa87e-b97d-40f3-9455-2140472ad868)",
       "activation_status": "blocked: deployed-fix verification and final human-reviewed PR required"
     }

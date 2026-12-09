@@ -28,7 +28,7 @@ test('hidden, foreign-origin, fragment-only, and malformed results do not pass',
   ]) assert.equal(lifecycleResult([result]), undefined);
 });
 
-test('manifest preserves manual-only pending status and missing issue link', async () => {
+test('manifest preserves manual-only pending status and verified issue link', async () => {
   const { readFile } = await import('node:fs/promises');
   const manifest = JSON.parse(await readFile(new URL('./manifest.json', import.meta.url)));
   assert.equal(manifest.scenarios.length, 1);
@@ -36,6 +36,6 @@ test('manifest preserves manual-only pending status and missing issue link', asy
   assert.equal(entry.id, 'docs-lifecycle-search');
   assert.equal(entry.status, 'pending_fix');
   assert.equal(entry.scheduled, false);
-  assert.equal(entry.issue_url, null);
+  assert.equal(entry.issue_url, 'https://linear.app/superserve/issue/SS-936/public-docs-search-omits-lifecycle-guide-for-lifecycle-query');
   assert.ok(entry.owner.includes('Ember'));
 });

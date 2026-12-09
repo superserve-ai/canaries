@@ -17,9 +17,11 @@ that guide. `pause resume` found it. Serving revision and root cause are unknown
 This is current-behavior evidence, not release qualification.
 
 Ember owns the product fix through input channel `C0CDHD9E37B`. The parent QA
-thread routed the finding. The issue URL is not yet supplied; `issue_url: null`
-records that exact gap, not a fabricated issue. Add the real link before merge.
-Keep investigation updates and later verification on that issue.
+thread routed the finding. Ember's verified owned-channel receipt
+`1796857003.956199` links the finding to
+https://linear.app/superserve/issue/SS-936/public-docs-search-omits-lifecycle-guide-for-lifecycle-query.
+Keep investigation updates and later verification on SS-936. Ember reports no
+deployed fix or deployment receipt. Root cause remains unknown.
 
 ### Explicit execution
 
