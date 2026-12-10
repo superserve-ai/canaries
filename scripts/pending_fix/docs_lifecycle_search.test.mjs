@@ -1,6 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { assertDiscoverable, lifecycleResult } from './docs_lifecycle_search.mjs';
+
+test('canonical and symlinked CLI execute only with explicit selection; imports stay inert', () => {
+  const directory = mkdtempSync('/var/tmp/docs-search-entry-');
+  try {
+    const sourceDirectory = fileURLToPath(new URL('.', import.meta.url));
+    const linkedDirectory = join(directory, 'linked');
+    symlinkSync(sourceDirectory, linkedDirectory, 'dir');
+    // Stop at dependency loading, before any browser or network access.
+    const stub = join(directory, 'playwright-sentinel.cjs');
+    writeFileSync(stub, 'throw new Error("QA_ENTRY_EXECUTED_WITHOUT_BROWSER");');
+    const env = { ...process.env, PLAYWRIGHT_CORE_PATH: stub };
+    const paths = [join(sourceDirectory, 'docs_lifecycle_search.mjs'), join(linkedDirectory, 'docs_lifecycle_search.mjs')];
+    for (const path of paths) {
+      const selected = spawnSync(process.execPath, [path, 'docs-lifecycle-search'], { env, encoding: 'utf8', timeout: 10000 });
+      assert.equal(selected.error, undefined);
+      assert.equal(selected.status, 1);
+      assert.match(selected.stderr, /QA_ENTRY_EXECUTED_WITHOUT_BROWSER/);
+      for (const args of [[], ['wrong-scenario']]) {
+        const unselected = spawnSync(process.execPath, [path, ...args], { env, encoding: 'utf8', timeout: 10000 });
+        assert.equal(unselected.status, 1);
+        assert.match(unselected.stderr, /Explicit selection required/);
+        assert.doesNotMatch(unselected.stderr, /QA_ENTRY_EXECUTED_WITHOUT_BROWSER/);
+      }
+      const imported = spawnSync(process.execPath, ['--input-type=module', '-e',
+        `await import(${JSON.stringify(new URL(`file://${path}`).href)})`], { env, encoding: 'utf8', timeout: 10000 });
+      assert.equal(imported.status, 0);
+      assert.equal(imported.stdout, '');
+      assert.equal(imported.stderr, '');
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test('correct guide passes with relative or absolute URL', () => {
   for (const href of [

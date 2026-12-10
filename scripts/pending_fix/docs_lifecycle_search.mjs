@@ -1,7 +1,8 @@
 // Manual pending_fix only. No scheduled runner imports this module.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 export const scenario = 'docs-lifecycle-search';
 export const origin = 'https://docs.superserve.ai';
@@ -68,6 +69,6 @@ export async function run() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   run().catch(error => { console.error(error); process.exitCode = 1; });
 }

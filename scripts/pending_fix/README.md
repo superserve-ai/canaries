@@ -51,8 +51,9 @@ Record live execution of this repository check separately in the PR.
 ### Review and activation
 
 Every final canary change needs Alejandro or designated human approval before
-merge or rollout. Bot review is insufficient. Do not merge, deploy, or activate
-this check as part of the pending reproduction PR. QA retains verification.
+merge or rollout. Bot review is insufficient.
+Merge after human approval; keep unscheduled until the fix is verified and activation is separately approved.
+QA retains verification.
 Before a separate activation PR, obtain the deployed-fix receipt, run this check,
 verify the customer outcome, and obtain final human approval. A merged product
 PR or an unexplained pass does not prove deployment or repair.
