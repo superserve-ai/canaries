@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "id": "docs-lifecycle-search",
+      "test_path": "scripts/pending_fix/docs_lifecycle_search.mjs",
+      "selector": "docs-lifecycle-search",
+      "status": "pending_fix",
+      "scheduled": false,
+      "issue_url": "https://linear.app/superserve/issue/SS-936/public-docs-search-omits-lifecycle-guide-for-lifecycle-query",
+      "issue_link_status": "Verified Ember owned-channel receipt 1796857003.956199; no deployed fix receipt",
+      "owner": "Ember (a52aa87e-b97d-40f3-9455-2140472ad868)",
+      "activation_status": "blocked: deployed-fix verification and final human-reviewed PR required"
+    }
+  ]
+}
