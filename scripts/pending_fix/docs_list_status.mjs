@@ -23,7 +23,7 @@ export function assertListGuidance(section) {
   for (const match of text.matchAll(/(?:states|statuses)\s+(?:are|include)\s+([^.;()]+)/gi)) {
     assert.doesNotMatch(match[1], /\bdeleted\b/i, 'Listable states must exclude deleted');
   }
-  assert.doesNotMatch(text, /status\s*[:=]\s*(?:["']deleted["']|\[[^\]]*?["']deleted["'])/i,
+  assert.doesNotMatch(text, /(?:(["'])status\1|\bstatus)\s*[:=]\s*(?:["']deleted["']|\[[^\]]*?["']deleted["'])/i,
     'List examples must not request deleted');
   const paragraphs = (section.paragraphs || []).map(normalize);
   assert.ok(paragraphs.some(p =>

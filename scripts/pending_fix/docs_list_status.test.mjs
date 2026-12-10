@@ -32,13 +32,29 @@ test('rejects the recorded incorrect enumeration, including reordered punctuatio
 
 test('accepts complete corrected guidance and exact same-origin lookup targets', () => {
   assert.doesNotThrow(() => assertListGuidance(corrected()));
+  for (const example of [
+    'Sandbox.list({"status": "active"})',
+    'Sandbox.list({"status": ["starting", "resuming"]})',
+    "Sandbox.list({'status': 'active'})",
+    "Sandbox.list({'status': ['starting', 'resuming']})",
+  ]) {
+    assert.doesNotThrow(() => assertListGuidance({ ...corrected(), text: corrected().text + example }));
+  }
   const value = corrected();
   value.links = [{ text: 'Lookup', href: 'https://docs.superserve.ai/api-reference/sandboxes/look-up-the-status-of-a-batch-of-sandboxes' }];
   assert.doesNotThrow(() => assertListGuidance(value));
 });
 
 test('a correct warning cannot hide an incorrect deleted code filter', () => {
-  for (const example of ['Sandbox.list({ status: "deleted" })', 'Sandbox.list({status:["active", "deleted"]})', 'Sandbox.list(status="deleted")']) {
+  for (const example of [
+    'Sandbox.list({ status: "deleted" })',
+    'Sandbox.list({status:["active", "deleted"]})',
+    'Sandbox.list(status="deleted")',
+    'Sandbox.list({"status": "deleted"})',
+    'Sandbox.list({"status": ["active", "deleted"]})',
+    "Sandbox.list({'status': 'deleted'})",
+    "Sandbox.list({'status': ['active', 'deleted']})",
+  ]) {
     assert.throws(() => assertListGuidance({ ...corrected(), text: corrected().text + example }), /must not request deleted/);
   }
 });
