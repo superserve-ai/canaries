@@ -27,7 +27,7 @@ locals {
     "roles/monitoring.notificationChannelEditor",
   ])
 
-  otlp_endpoint             = "http://10.0.0.2:4318"
+  otlp_endpoint             = "https://telemetry.googleapis.com"
   retain_failed_sandbox     = true
   retain_failed_sandbox_ttl = "2h"
 
@@ -292,6 +292,14 @@ resource "google_cloud_run_v2_job" "load_runner" {
         env {
           name  = "OTEL_EXPORTER_OTLP_ENDPOINT"
           value = local.otlp_endpoint
+        }
+        env {
+          name = "OTEL_RESOURCE_ATTRIBUTES"
+          value = join(",", [
+            "gcp.project_id=${var.project_id}",
+            "cloud.region=us-central1",
+            "deployment.environment.name=staging",
+          ])
         }
         env {
           name = "CANARY_API_KEY_STAGING"
