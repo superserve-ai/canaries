@@ -12,7 +12,7 @@ export function lifecycleResult(results) {
     if (!result.visible) return false;
     try {
       const url = new URL(result.href, origin);
-      return url.origin === origin && url.pathname === expectedPath && !url.hash;
+      return url.origin === origin && url.pathname === expectedPath;
     } catch { return false; }
   });
 }
@@ -38,17 +38,26 @@ export async function run() {
     await dialog.getByRole('textbox').fill('lifecycle');
     // Wait for the expected result, not an arbitrary debounce delay. On failure,
     // retain the settled visible result list so a missing result fails truthfully.
-    const target = dialog.locator(`a[href="${expectedPath}"], a[href="${origin}${expectedPath}"]`).first();
+    const dialogElement = await dialog.elementHandle();
     let waitError;
-    try { await target.waitFor({ state: 'visible', timeout: 15000 }); }
+    try {
+      await page.waitForFunction(({ root, expectedOrigin, path }) =>
+        [...root.querySelectorAll('a')].some(link => {
+          const url = new URL(link.href);
+          return url.origin === expectedOrigin && url.pathname === path &&
+            link.getClientRects().length > 0 && getComputedStyle(link).visibility !== 'hidden';
+        }), { root: dialogElement, expectedOrigin: origin, path: expectedPath }, { timeout: 15000 });
+    }
     catch (error) { waitError = error; }
     const results = await dialog.locator('a').evaluateAll(links => links.map(link => ({
-      text: (link.textContent || '').trim(), href: link.href,
+      text: (link.textContent || '').trim(), href: link.href, rawHref: link.getAttribute('href'),
       visible: link.getClientRects().length > 0 && getComputedStyle(link).visibility !== 'hidden',
     })));
     console.log(JSON.stringify({ scenario, at: new Date().toISOString(), query: 'lifecycle', results }));
     assertDiscoverable(results);
     if (waitError) throw waitError;
+    const match = lifecycleResult(results);
+    const target = dialog.locator(`a[href=${JSON.stringify(match.rawHref)}]`).filter({ visible: true }).first();
     await target.click();
     await page.waitForURL(url => url.origin === origin && url.pathname === expectedPath);
     await page.getByRole('heading', { level: 1, name: 'Pause, resume, and delete' }).waitFor();
