@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "id": "docs-list-status",
+      "test_path": "scripts/pending_fix/docs_list_status.mjs",
+      "selector": "docs-list-status",
+      "status": "pending_fix",
+      "scheduled": false,
+      "issue_url": null,
+      "issue_link_status": "pending: parent requested the exact deduplicated issue URL from Ember; proposal is incomplete until verified",
+      "owner": "Ember (a52aa87e-b97d-40f3-9455-2140472ad868)",
+      "activation_status": "blocked: verified issue linkage, published-fix receipt, live correct-outcome verification, and final human-reviewed activation PR required",
+      "approval": "Alejandro or a designated human must approve the final head before merge or rollout; bot review is insufficient"
+    }
+  ]
+}
