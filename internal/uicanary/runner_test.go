@@ -501,8 +501,12 @@ func TestUIRunnerWithMockServer(t *testing.T) {
 	if state.createdPayload["timeout_seconds"] != float64(330) || state.createdPayload["auto_delete_seconds"] != float64(300) {
 		t.Errorf("create request lacks safety settings: %v", state.createdPayload)
 	}
+	creationMetadata, ok := state.createdPayload["metadata"].(map[string]any)
+	if !ok {
+		t.Fatalf("create request has no metadata object: %v", state.createdPayload)
+	}
 	for key, value := range taggedMetadata {
-		if got := state.createdPayload["metadata"].(map[string]any)[key]; got != value {
+		if got := creationMetadata[key]; got != value {
 			t.Errorf("creation metadata %s = %v, want %q", key, got, value)
 		}
 	}
