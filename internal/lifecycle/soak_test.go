@@ -50,7 +50,7 @@ func TestSoakRunsSixHoursWithOneFinalSummary(t *testing.T) {
 		t.Fatalf("created %d sandboxes", len(f.creates))
 	}
 	request := f.creates[0]
-	if request.PreviewAccess != "private" || request.IdleTimeoutSeconds == nil || *request.IdleTimeoutSeconds != 60 || request.Metadata["scenario"] != "soak" {
+	if request.PreviewAccess != "private" || request.IdleTimeoutSeconds == nil || *request.IdleTimeoutSeconds != 300 || request.Metadata["scenario"] != "soak" {
 		t.Fatalf("missing private preview or soak ownership configuration: %+v", request)
 	}
 	if request.AutoDeleteSeconds < int((6 * time.Hour).Seconds()) {
@@ -178,6 +178,66 @@ func TestSoakRepeatedFailedResumeCountsOneIdlePause(t *testing.T) {
 	f.wantSummary("failed · 4 check cycles", "🔴 Sandbox connections: 2/4 succeeded (50.0%)", "Same process: 2 verified, 0 changed, 2 unknown", "observed idle pauses: 1")
 	if f.activateCalls != 4 || f.pausedActivations != 2 {
 		t.Fatalf("activation attempts=%d successful paused activations=%d", f.activateCalls, f.pausedActivations)
+	}
+}
+
+// Production 2026-12-12: with a 60s idle timeout and 60s probes, the idle
+// reaper paused the sandbox 1s after activate, so the same cycle got preview
+// 503, preview token 409, and exec 503 "sandbox is pausing".
+func TestSoakIdleReaperRaceReproducesWithSixtySecondIdleTimeout(t *testing.T) {
+	f := newSoakFixture(t)
+	f.idleReaper, f.reaperIdle = true, time.Minute
+	if err := f.runner.Run(context.Background()); err == nil {
+		t.Fatal("a reaper pause in the middle of a cycle must fail the run")
+	}
+	if f.reaperPauses != 2 {
+		t.Fatalf("reaper pauses = %d, want 2 (cycles 2 and 3)", f.reaperPauses)
+	}
+	f.wantSummary("failed · 3 check cycles",
+		"🔴 Original preview connections: 1/3 succeeded (33.3%)",
+		"🔴 Preview token creation: 1/3 succeeded (33.3%)",
+		"🔴 Short tasks: 1/3 succeeded (33.3%)",
+		"Failed step: `soak_connect`")
+}
+
+func TestSoakIdleTimeoutKeepsReaperOutOfCheckCycles(t *testing.T) {
+	f := newSoakFixture(t)
+	f.runner.Config.SoakDuration = 6 * time.Hour
+	f.idleReaper = true
+	if err := f.runner.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.reaperPauses != 0 {
+		t.Fatalf("reaper paused the sandbox %d times during the soak", f.reaperPauses)
+	}
+	// The deliberate pause still proves the original process survives restore.
+	if f.pauseCalls != 1 || f.pausedActivations != 1 {
+		t.Fatalf("deliberate pause=%d paused activations=%d, want 1/1", f.pauseCalls, f.pausedActivations)
+	}
+	f.wantSummary("6h0m0s · passed · 361 check cycles",
+		"🟢 Original preview connections: 361/361 succeeded (100.0%)",
+		"🟢 Short tasks: 361/361 succeeded (100.0%)",
+		"Deliberate pause/resume verified: true · observed idle pauses: 0")
+}
+
+func TestSoakIdleTimeoutStaysWellAboveProbeInterval(t *testing.T) {
+	for _, tc := range []struct {
+		interval time.Duration
+		want     int
+	}{
+		{15 * time.Second, 300},
+		{time.Minute, 300},
+		{100 * time.Second, 300},
+		{2 * time.Minute, 360},
+		{10*time.Minute + 500*time.Millisecond, 1802},
+	} {
+		got := soakIdleTimeoutSeconds(tc.interval)
+		if got != tc.want {
+			t.Errorf("interval %s: idle timeout = %ds, want %ds", tc.interval, got, tc.want)
+		}
+		if idle := time.Duration(got) * time.Second; idle < 3*tc.interval {
+			t.Errorf("interval %s: idle timeout %s is not at least three probe intervals", tc.interval, idle)
+		}
 	}
 }
 
@@ -343,6 +403,10 @@ type soakFixture struct {
 	identity          soakIdentity
 	status            string
 	client            *soakFakeClient
+	idleReaper        bool // see reaperIdleTimeout
+	reaperIdle        time.Duration
+	lastActivity      time.Time
+	reaperPauses      int
 	steps             *soakMetrics
 	lock              *soakLock
 	creates           []canaryapi.CreateSandboxRequest
@@ -383,9 +447,13 @@ func newSoakFixture(t *testing.T) *soakFixture {
 	f.client = &soakFakeClient{fakeClient: &fakeClient{}}
 	f.client.createSandboxFn = func(ctx context.Context, request canaryapi.CreateSandboxRequest) (canaryapi.Sandbox, error) {
 		f.creates = append(f.creates, request)
+		f.lastActivity = f.now
 		return canaryapi.Sandbox{ID: "sb-soak", Status: "active", AccessToken: "initial-token"}, ctx.Err()
 	}
 	f.client.getSandboxFn = func(ctx context.Context, id string) (canaryapi.Sandbox, error) {
+		if f.status == "pausing" {
+			f.status = "paused" // The reaper's pause completed before the next cycle.
+		}
 		return canaryapi.Sandbox{ID: id, Status: f.status}, ctx.Err()
 	}
 	f.client.pauseSandboxFn = func(ctx context.Context, id string) error {
@@ -404,6 +472,13 @@ func newSoakFixture(t *testing.T) *soakFixture {
 			f.pausedActivations++
 		}
 		f.status = "active"
+		if f.idleReaper {
+			if idle := f.reaperIdleTimeout(); f.now.Sub(f.lastActivity) >= idle {
+				f.status = "pausing"
+				f.reaperPauses++
+			}
+			f.lastActivity = f.now
+		}
 		return canaryapi.Sandbox{ID: id, Status: "active", AccessToken: fmt.Sprintf("token-%d", f.activateCalls)}, ctx.Err()
 	}
 	f.client.publishPreviewPortFn = func(ctx context.Context, id string, request canaryapi.PublishPreviewPortRequest) error {
@@ -421,6 +496,10 @@ func newSoakFixture(t *testing.T) *soakFixture {
 	}
 	f.client.tokenFn = func(ctx context.Context, id string, port int) (canaryapi.PreviewToken, error) {
 		f.tokenCalls[port]++
+		if f.status == "pausing" {
+			return canaryapi.PreviewToken{}, &canaryapi.HTTPStatusError{Method: http.MethodPost, Path: "/sandboxes/" + id + "/preview-tokens", StatusCode: http.StatusConflict,
+				Body: `{"error":{"code":"conflict","message":"Preview publication changed during credential delivery; retry the request"}}`}
+		}
 		f.tokens[port] = fmt.Sprintf("private-%d-%d", port, f.tokenCalls[port])
 		return canaryapi.PreviewToken{Token: f.tokens[port], Header: "X-Superserve-Preview-Token", Port: port, Access: "private"}, ctx.Err()
 	}
@@ -442,6 +521,10 @@ func newSoakFixture(t *testing.T) *soakFixture {
 			return canaryapi.ExecResult{Stdout: string(body)}, ctx.Err()
 		}
 		f.shortCalls++
+		if f.status == "pausing" {
+			return canaryapi.ExecResult{}, &canaryapi.HTTPStatusError{Method: http.MethodPost, Path: "/exec", StatusCode: http.StatusServiceUnavailable,
+				Body: `{"error":{"code":"sandbox_unavailable","message":"sandbox is pausing"}}`}
+		}
 		if token != fmt.Sprintf("token-%d", f.activateCalls) || f.status != "active" {
 			return canaryapi.ExecResult{}, errors.New("short task used stale credentials or a paused sandbox")
 		}
@@ -534,6 +617,20 @@ func (f *soakFixture) serveHTTP(w http.ResponseWriter, request *http.Request) {
 	identity := f.identity
 	identity.Challenge = request.URL.Query().Get("challenge")
 	_ = json.NewEncoder(w).Encode(identity)
+}
+
+// reaperIdleTimeout is the idle timeout of the modeled platform idle reaper.
+// When an activation arrives at least this long after the last activity, the
+// reaper's pause lands just after activate returns, so the rest of the cycle
+// sees a pausing sandbox. reaperIdle overrides the created idle timeout.
+func (f *soakFixture) reaperIdleTimeout() time.Duration {
+	if f.reaperIdle > 0 {
+		return f.reaperIdle
+	}
+	if len(f.creates) != 1 || f.creates[0].IdleTimeoutSeconds == nil {
+		f.t.Fatalf("idle reaper needs the created idle timeout: %+v", f.creates)
+	}
+	return time.Duration(*f.creates[0].IdleTimeoutSeconds) * time.Second
 }
 
 func (f *soakFixture) wantSummary(parts ...string) {

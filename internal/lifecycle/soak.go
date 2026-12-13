@@ -135,6 +135,23 @@ func (r Runner) soakSkip(ctx context.Context, s *soakSummary, operations ...stri
 	}
 }
 
+// The soak sandbox idle timeout must stay well above the probe interval. With
+// a 60s timeout and 60s probes, the platform idle reaper could pause the
+// sandbox seconds after a cycle's activate, so the rest of that cycle failed
+// (preview 503, preview token 409, exec 503 "sandbox is pausing").
+const (
+	soakMinIdleTimeout         = 5 * time.Minute
+	soakIdleTimeoutPerInterval = 3
+)
+
+// soakIdleTimeoutSeconds returns an idle timeout at least three probe
+// intervals long and never below five minutes, so routine probes keep the
+// sandbox active and the reaper never races a check cycle.
+func soakIdleTimeoutSeconds(interval time.Duration) int {
+	idle := max(soakMinIdleTimeout, soakIdleTimeoutPerInterval*interval)
+	return int((idle + time.Second - 1) / time.Second)
+}
+
 func (r Runner) runSoak(ctx context.Context, runID string) (res RunResult) {
 	summary := soakSummary{Started: r.Clock(), Cleanup: "no sandbox created"}
 	resources := RunResources{RunID: runID, CreatedAt: r.Clock().UTC()}
@@ -173,7 +190,7 @@ func (r Runner) runSoak(ctx context.Context, runID string) (res RunResult) {
 	}
 	request := r.canaryCreateSandboxRequest(resources)
 	summary.ExpiresAt = resources.CreatedAt.Add(r.Config.ResourceTTL)
-	idleSeconds := 60
+	idleSeconds := soakIdleTimeoutSeconds(r.Config.SoakInterval)
 	request.PreviewAccess = "private"
 	request.IdleTimeoutSeconds = &idleSeconds
 	request.TimeoutSeconds = int(r.Config.RunTimeout.Seconds())
@@ -207,8 +224,9 @@ func (r Runner) runSoak(ctx context.Context, runID string) (res RunResult) {
 		res.Err, res.FailedStep = err, "soak_original_preview_token"
 		return res
 	}
-	// Minute probes may keep a 60s idle timer alive. One explicit pause ensures
-	// the run proves restore survival; later idle pauses are observed separately.
+	// Probes keep the idle timer alive (see soakIdleTimeoutSeconds), so this
+	// explicit pause is what proves restore survival. Any later automatic
+	// pause is unexpected and still counted as an observed idle pause.
 	if err := r.soakAttempt(ctx, &summary, "pause", func(ctx context.Context) error {
 		if err := r.Client.PauseSandbox(ctx, sb.ID); err != nil {
 			return err
