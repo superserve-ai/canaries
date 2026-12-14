@@ -42,16 +42,18 @@ export function assertTerminalDenied(view) {
 export function validateReceipt(r, id, now = Date.now()) {
   assert.ok(ids.includes(id));
   assert.equal(r.scenario, id);
-  assert.equal(r.humanApproved, true, 'Fresh human execution approval required');
+  assert.equal(r.fixtureScopeVerified, true, 'Verified owned-disposable-fixture scope required');
   assert.equal(r.environment, 'disposable-devbox');
   const origin = new URL(r.origin);
   assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname), 'Only a local disposable-devbox forward is supported');
   assert.equal(origin.origin, r.origin);
   const age = now - Date.parse(r.capturedAt);
   assert.ok(Number.isFinite(age) && age >= 0 && age <= 15 * 60 * 1000, 'Receipt must be at most 15 minutes old');
-  for (const key of ['actorId', 'teamId', 'routingReceipt', 'consoleRevision', 'sandboxRevision']) {
+  for (const key of ['actorId', 'teamId', 'membershipReceipt', 'scopeReceipt', 'routingReceipt', 'consoleRevision', 'sandboxRevision']) {
     assert.ok(typeof r[key] === 'string' && r[key].trim(), `Missing ${key}`);
   }
+  const fullUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  for (const key of ['actorId', 'teamId']) assert.match(r[key], fullUUID, `${key} must be a full UUID`);
   assert.equal(r.ownsFixtures, true);
   assert.equal(r.activeMembership, true);
   assert.ok(r.selectors && typeof r.selectors === 'object');
@@ -64,6 +66,7 @@ export function validateReceipt(r, id, now = Date.now()) {
     for (const key of ['terminalURL', 'detailURL', 'recoveryURL']) assert.equal(new URL(r[key]).origin, r.origin);
     assert.ok(r.otherTeamId && r.otherTeamId !== r.teamId, 'Use two distinct owned teams');
     assert.ok(r.otherActorId && r.otherActorId !== r.actorId, 'Use two distinct owned actors');
+    for (const key of ['otherActorId', 'otherTeamId']) assert.match(r[key], fullUUID, `${key} must be a full UUID`);
     assert.equal(r.ownsOtherTeamAndSandbox, true);
     assert.equal(r.memberOfOtherTeam, false, 'B must not belong to A');
     assert.ok(typeof r.protectedMarker === 'string' && r.protectedMarker.length >= 16);

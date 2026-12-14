@@ -12,12 +12,13 @@ const denied = { detailStatus: 404, denialVisible: true, denialText: 'Sandbox no
   terminalInputVisible: false, protectedDataVisible: false, recoveryVisible: true, recoveredListVisible: true };
 const now = Date.parse('2026-12-14T13:45:00Z');
 function receipt(id = ids[0]) {
-  return { scenario: id, humanApproved: true, environment: 'disposable-devbox', origin: 'http://localhost:3000',
-    capturedAt: '2026-12-14T13:44:00Z', actorId: 'owned-B', teamId: 'owned-team-B', routingReceipt: 'owned devbox forwarding receipt',
+  return { scenario: id, fixtureScopeVerified: true, environment: 'disposable-devbox', origin: 'http://localhost:3000',
+    capturedAt: '2026-12-14T13:44:00Z', actorId: '00000000-0000-4000-8000-00000000000b', teamId: '10000000-0000-4000-8000-00000000000b', routingReceipt: 'owned devbox forwarding receipt',
+    membershipReceipt: 'verified active B membership, no A membership', scopeReceipt: 'verified owned disposable fixtures within authorized QA scope',
     consoleRevision: 'fixture-console', sandboxRevision: 'fixture-sandbox', ownsFixtures: true, activeMembership: true,
     entryURL: 'http://localhost:3000/settings/team', terminalURL: 'http://localhost:3000/sandbox/owned-A/terminal',
     detailURL: 'http://localhost:3000/api/sandboxes/owned-A', recoveryURL: 'http://localhost:3000/sandboxes',
-    otherTeamId: 'owned-team-A', otherActorId: 'owned-A', ownsOtherTeamAndSandbox: true, memberOfOtherTeam: false,
+    otherTeamId: '10000000-0000-4000-8000-00000000000a', otherActorId: '00000000-0000-4000-8000-00000000000a', ownsOtherTeamAndSandbox: true, memberOfOtherTeam: false,
     protectedMarker: 'owned-A-private-marker', selectors: Object.fromEntries(['actorIdentity', 'teamIdentity', 'inviteTrigger',
       'inviteDialog', 'defaultCopy', 'denial', 'loading', 'terminalInput', 'recovery', 'sandboxList'].map(k => [k, `#${k}`])) };
 }
@@ -70,19 +71,20 @@ test('partial terminal repairs and leakage fail independently', () => {
 test('unknown reproduction cannot execute a driver', async () => {
   await assert.rejects(reproduce('wrong', {}), /Explicit named/);
 });
-test('fresh owned devbox receipts pass both scenarios', () => {
+test('fresh verified owned devbox scope receipts pass without execution approval', () => {
   for (const id of ids) assert.equal(validateReceipt(receipt(id), id, now).scenario, id);
 });
-test('stale, future, missing approval and external origins fail before dependency loading', () => {
-  for (const patch of [{ humanApproved: false }, { environment: 'production' }, { origin: 'https://console.superserve.ai' },
+test('stale, future, unverified scope and external origins fail before dependency loading', () => {
+  for (const patch of [{ fixtureScopeVerified: false }, { environment: 'production' }, { origin: 'https://console.superserve.ai' },
     { capturedAt: '2026-12-14T13:00:00Z' }, { capturedAt: '2026-12-14T14:00:00Z' }, { capturedAt: 'invalid' },
-    { activeMembership: false }, { actorId: '' }, { routingReceipt: '' }, { entryURL: 'https://example.com' }]) {
+    { activeMembership: false }, { actorId: '' }, { actorId: 'partial-actor' }, { teamId: 'partial-team' },
+    { membershipReceipt: '' }, { scopeReceipt: '' }, { ownsFixtures: false }, { routingReceipt: '' }, { entryURL: 'https://example.com' }]) {
     assert.throws(() => validateReceipt({ ...receipt(), ...patch }, ids[0], now));
   }
 });
 test('cross-team receipts require distinct owned actors, teams and same-origin URLs', () => {
-  for (const patch of [{ otherTeamId: 'owned-team-B' }, { otherActorId: 'owned-B' }, { memberOfOtherTeam: true },
-    { ownsOtherTeamAndSandbox: false }, { detailURL: 'https://example.com/private' }, { protectedMarker: '' },
+  for (const patch of [{ otherTeamId: '10000000-0000-4000-8000-00000000000b' }, { otherActorId: '00000000-0000-4000-8000-00000000000b' }, { memberOfOtherTeam: true },
+    { ownsOtherTeamAndSandbox: false }, { otherTeamId: 'partial-team' }, { otherActorId: 'partial-actor' }, { detailURL: 'https://example.com/private' }, { protectedMarker: '' },
     { selectors: {} }]) assert.throws(() => validateReceipt({ ...receipt(ids[1]), ...patch }, ids[1], now));
 });
 

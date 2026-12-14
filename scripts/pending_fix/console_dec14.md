@@ -71,16 +71,20 @@ PLAYWRIGHT_CORE_PATH=/path/to/installed/playwright-core \
 
 There is no default URL, login, fixture creation, API probe, exec, retry, or
 mutation. Do not run these commands in this offline-only authoring task.
-The receipt must be private, fresh within 15 minutes, and human-approved.
+The receipt must be private, fresh within 15 minutes, and verified for owned disposable
+fixtures within the already-authorized QA scope. No new human approval is
+required to execute already-authorized QA. This authoring task remains offline-only.
 Only a loopback forwarded disposable devbox origin is accepted.
 
 Required common receipt fields:
 
-- `scenario`: exact stable ID; `humanApproved: true`;
+- `scenario`: exact stable ID; `fixtureScopeVerified: true`;
   `environment: "disposable-devbox"`; `origin`, for example `http://localhost:3000`.
-- `capturedAt`: ISO timestamp; `actorId`, `teamId`: actual owned identity receipts;
+- `capturedAt`: ISO timestamp; `actorId`, `teamId`: actual owned full UUIDs;
   `activeMembership: true`; `ownsFixtures: true`.
-- `routingReceipt`, `consoleRevision`, `sandboxRevision`: verified fixture context.
+- `membershipReceipt`, `scopeReceipt`, `routingReceipt`: verified active membership,
+  owned-disposable-fixture scope, and intended routing evidence.
+- `consoleRevision`, `sandboxRevision`: verified fixture revisions.
 - `selectors.actorIdentity`, `selectors.teamIdentity`: visible identity elements
   that contain the actual actor ID and team ID immediately before the action.
   If the console cannot expose those identity receipts, execution stays blocked.
@@ -96,7 +100,7 @@ Terminal-specific fields:
 
 - `terminalURL`, `detailURL`, `recoveryURL`: exact same-origin terminal, detail
   GET, and B's sandbox-list URLs. Response matching uses the exact detail URL.
-- `otherActorId`, `otherTeamId`: distinct owned A identities;
+- `otherActorId`, `otherTeamId`: distinct owned A full UUIDs;
   `ownsOtherTeamAndSandbox: true`; `memberOfOtherTeam: false` for B.
 - `protectedMarker`: an existing unique disposable A marker, at least 16 characters.
 - `selectors.denial`, `loading`, `terminalInput`, `recovery`, `sandboxList`:
@@ -105,7 +109,7 @@ Terminal-specific fields:
   the usable list, including its valid empty state, not just a shell heading.
 
 Selectors are fixture inputs, not claims of stable application selectors.
-A human must verify their scope against the intended devbox before execution.
+Verify selector scope against the intended devbox before execution.
 The protected-marker check is a limited UI sentinel, not a complete data-leak audit.
 Never put secrets, invitation tokens, or real customer data in the receipt.
 Missing selectors or receipts are fixture blockers, not product failures.
