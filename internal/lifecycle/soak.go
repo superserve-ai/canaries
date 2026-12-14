@@ -145,8 +145,11 @@ const (
 )
 
 // soakIdleTimeoutSeconds returns an idle timeout at least three probe
-// intervals long and never below five minutes, so routine probes keep the
-// sandbox active and the reaper never races a check cycle.
+// intervals long and never below five minutes. Routine probes then keep the
+// sandbox active, so the reaper does not fire on the normal probe cadence. It
+// is headroom, not a lock: a stall longer than the timeout can still let the
+// reaper pause the sandbox, and the soak checks then fail and report it.
+// Config limits the interval to 24h, so the result stays within the API range.
 func soakIdleTimeoutSeconds(interval time.Duration) int {
 	idle := max(soakMinIdleTimeout, soakIdleTimeoutPerInterval*interval)
 	return int((idle + time.Second - 1) / time.Second)
@@ -225,8 +228,9 @@ func (r Runner) runSoak(ctx context.Context, runID string) (res RunResult) {
 		return res
 	}
 	// Probes keep the idle timer alive (see soakIdleTimeoutSeconds), so this
-	// explicit pause is what proves restore survival. Any later automatic
-	// pause is unexpected and still counted as an observed idle pause.
+	// explicit pause is what proves restore survival. A later automatic pause
+	// is unexpected; it is counted as an observed idle pause when a later
+	// status check sees it.
 	if err := r.soakAttempt(ctx, &summary, "pause", func(ctx context.Context) error {
 		if err := r.Client.PauseSandbox(ctx, sb.ID); err != nil {
 			return err

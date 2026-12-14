@@ -220,6 +220,29 @@ func TestSoakIdleTimeoutKeepsReaperOutOfCheckCycles(t *testing.T) {
 		"Deliberate pause/resume verified: true · observed idle pauses: 0")
 }
 
+// The longer idle timeout is headroom, not a lock: a stall longer than the
+// timeout still lets the reaper pause the sandbox mid-cycle, and the soak must
+// report that as a failure rather than hide it.
+func TestSoakStallLongerThanIdleTimeoutStillFailsTheRun(t *testing.T) {
+	f := newSoakFixture(t)
+	f.runner.Config.SoakDuration = 10 * time.Minute
+	f.idleReaper = true
+	f.onActivate = func(attempt int) error {
+		if attempt == 3 {
+			f.now = f.now.Add(6 * time.Minute) // Runner stall before the third activation.
+		}
+		return nil
+	}
+	err := f.runner.Run(context.Background())
+	if err == nil {
+		t.Fatal("a reaper pause after a long stall must fail the run")
+	}
+	if f.reaperPauses != 1 {
+		t.Fatalf("reaper pauses = %d, want 1 (after the stall)", f.reaperPauses)
+	}
+	f.wantSummary("failed", "Failed step: `soak_connect`", "missed intervals: 6")
+}
+
 func TestSoakIdleTimeoutStaysWellAboveProbeInterval(t *testing.T) {
 	for _, tc := range []struct {
 		interval time.Duration
@@ -230,6 +253,8 @@ func TestSoakIdleTimeoutStaysWellAboveProbeInterval(t *testing.T) {
 		{100 * time.Second, 300},
 		{2 * time.Minute, 360},
 		{10*time.Minute + 500*time.Millisecond, 1802},
+		{time.Nanosecond, 300},
+		{24 * time.Hour, 259_200}, // Config maximum; within the API's 604,800s limit.
 	} {
 		got := soakIdleTimeoutSeconds(tc.interval)
 		if got != tc.want {
@@ -620,9 +645,13 @@ func (f *soakFixture) serveHTTP(w http.ResponseWriter, request *http.Request) {
 }
 
 // reaperIdleTimeout is the idle timeout of the modeled platform idle reaper.
-// When an activation arrives at least this long after the last activity, the
-// reaper's pause lands just after activate returns, so the rest of the cycle
-// sees a pausing sandbox. reaperIdle overrides the created idle timeout.
+// The model is targeted fault injection for the boundary race, not a full
+// reaper: it measures idle time only between activations and checks expiry
+// only when activate runs. When an activation arrives at least this long
+// after the previous one, the reaper's pause lands just after activate
+// returns, so the rest of the cycle sees a pausing sandbox. Preview and exec
+// traffic do not refresh activity here, which makes the model stricter than
+// a reaper that counts them. reaperIdle overrides the created idle timeout.
 func (f *soakFixture) reaperIdleTimeout() time.Duration {
 	if f.reaperIdle > 0 {
 		return f.reaperIdle
