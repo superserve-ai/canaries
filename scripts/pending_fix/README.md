@@ -5,6 +5,13 @@ They are explicitly runnable as `pending_fix`, never scheduled health checks.
 No workflow, deployed binary, or Docker image loads this directory.
 Existing active checks and schedules remain unchanged.
 
+## December 14 console findings
+
+See [console_dec14.md](console_dec14.md) for the two Nimbus-owned copy and
+terminal-denial reproductions, offline commands, private receipt requirements,
+and review stops. Both remain pending and unscheduled. The Stop reproduction
+in PR 53 remains separate.
+
 ## docs-lifecycle-search
 
 An unauthenticated reader searches `lifecycle` at
