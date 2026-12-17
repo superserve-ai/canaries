@@ -603,7 +603,8 @@ func (r Runner) createSandboxInUI(ctx context.Context, page playwright.Page, san
 
 	// Fill Sandbox Name in dialog (scope to dialog to avoid background search bar)
 	log.Info().Msg("waiting for create sandbox dialog name input")
-	nameInput := page.Locator("input[placeholder='my-sandbox'], div[role='dialog'] input, .dialog-popup input, div[data-state='open'] input").First()
+	dialog := sandboxCreationDialog(page)
+	nameInput := dialog.GetByRole(*playwright.AriaRoleTextbox, playwright.LocatorGetByRoleOptions{Name: "Sandbox name"})
 	if err := nameInput.WaitFor(playwright.LocatorWaitForOptions{
 		State:   playwright.WaitForSelectorStateVisible,
 		Timeout: playwright.Float(timeoutMs),
@@ -612,16 +613,16 @@ func (r Runner) createSandboxInUI(ctx context.Context, page playwright.Page, san
 	}
 
 	log.Info().Str("sandbox_name", sandboxName).Msg("filling sandbox name")
-	_ = nameInput.Click()
-	_ = nameInput.Fill("")
-	_ = nameInput.Fill(sandboxName)
+	if err := nameInput.Fill(sandboxName); err != nil {
+		return "", fmt.Errorf("fill sandbox name: %w", err)
+	}
 
 	if err := r.configureCreationSafety(page, metadata); err != nil {
 		return "", err
 	}
 
 	// Wait for Create Sandbox submit button inside dialog
-	submitDialogBtn := page.Locator("div[role='dialog'] button:has-text('Create Sandbox'), .dialog-popup button:has-text('Create Sandbox'), button:has-text('Create Sandbox')").Last()
+	submitDialogBtn := dialog.GetByRole(*playwright.AriaRoleButton, playwright.LocatorGetByRoleOptions{Name: "Create Sandbox", Exact: playwright.Bool(true)})
 	if err := submitDialogBtn.WaitFor(playwright.LocatorWaitForOptions{
 		State:   playwright.WaitForSelectorStateVisible,
 		Timeout: playwright.Float(timeoutMs),
