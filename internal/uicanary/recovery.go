@@ -34,8 +34,12 @@ func (r Runner) sandboxSafetyTimeout() time.Duration {
 	return timeout + 5*time.Minute
 }
 
+func sandboxCreationDialog(page playwright.Page) playwright.Locator {
+	return page.GetByRole(*playwright.AriaRoleDialog, playwright.PageGetByRoleOptions{Name: "Create Sandbox", Exact: playwright.Bool(true)})
+}
+
 func (r Runner) configureCreationSafety(page playwright.Page, metadata map[string]string) error {
-	dialog := page.Locator("div[role='dialog'], .dialog-popup").Filter(playwright.LocatorFilterOptions{Has: page.Locator("input[placeholder='my-sandbox']")}).First()
+	dialog := sandboxCreationDialog(page)
 	if err := dialog.GetByRole(*playwright.AriaRoleButton, playwright.LocatorGetByRoleOptions{Name: "Advanced Options", Exact: playwright.Bool(true)}).Click(); err != nil {
 		return fmt.Errorf("open sandbox safety settings: %w", err)
 	}
