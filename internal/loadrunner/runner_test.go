@@ -19,6 +19,7 @@ import (
 )
 
 type fakeLoadClient struct {
+	returned     *canaryapi.Sandbox
 	mu           sync.Mutex
 	created      []canaryapi.CreateSandboxRequest
 	deleted      []string
@@ -50,6 +51,12 @@ func (f *fakeLoadClient) CreateSandbox(_ context.Context, req canaryapi.CreateSa
 	f.active++
 	if f.active > f.maxActive {
 		f.maxActive = f.active
+	}
+	if f.returned != nil {
+		sb := *f.returned
+		sb.ID = req.Name
+		sb.AccessToken = "token"
+		return sb, nil
 	}
 	return canaryapi.Sandbox{ID: req.Name, Status: "creating", AccessToken: "token"}, nil
 }
@@ -786,3 +793,72 @@ func TestRunnerManualCreateKeepsConfiguredComputeTimeoutAndNoIdleOverride(t *tes
 		t.Fatalf("manual create timeout semantics changed: timeout=%d auto-delete=%d idle=%v", req.TimeoutSeconds, req.AutoDeleteSeconds, req.IdleTimeoutSeconds)
 	}
 }
+
+func TestAWSWaveUsesPlacementAndCleansInvalidResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		response    canaryapi.Sandbox
+		wantFailure bool
+	}{
+		{name: "normal", response: canaryapi.Sandbox{Endpoint: "https://multihost.aws.superserve.ai", VCPUCount: 2, MemoryMib: 4096}},
+		{name: "missing shape", response: canaryapi.Sandbox{Endpoint: "https://multihost.aws.superserve.ai"}, wantFailure: true},
+		{name: "foreign endpoint", response: canaryapi.Sandbox{Endpoint: "https://foreign.example", VCPUCount: 2, MemoryMib: 4096}, wantFailure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &fakeLoadClient{returned: &tc.response}
+			cfg := testRunnerConfig()
+			cfg.Region = "us-east-1"
+			cfg.Target = "production-us-east-1"
+			cfg.Environment = "production"
+			cfg.Operations = 1
+			cfg.Concurrency = 1
+			result, err := (Runner{Config: cfg, Ops: lifecycle.Operations{Client: client, Metrics: metrics.NoopProvider{}}}).Run(context.Background())
+			if (err != nil) != tc.wantFailure {
+				t.Fatalf("error=%v wantFailure=%v", err, tc.wantFailure)
+			}
+			if len(client.created) != 1 || client.created[0].Placement == nil || *client.created[0].Placement != (canaryapi.Placement{Cloud: "aws", Region: "us-east-1"}) {
+				t.Fatalf("wrong placement: %+v", client.created)
+			}
+			if len(client.deleted) != 1 || result.CleanupFailures != 0 {
+				t.Fatalf("cleanup not completed: %+v", result)
+			}
+			if tc.wantFailure && client.waited[client.created[0].Name] {
+				t.Fatal("invalid response progressed to execution")
+			}
+		})
+	}
+}
+
+func TestAWSMalformedShapePreservesAcceptedIDForCleanup(t *testing.T) {
+	for _, field := range []string{`"memory_mib":"invalid","vcpu_count":2,"endpoint":"https://multihost.aws.superserve.ai"`, `"memory_mib":4096,"vcpu_count":{},"endpoint":"https://multihost.aws.superserve.ai"`, `"memory_mib":4096,"vcpu_count":2,"endpoint":123`} {
+		t.Run(field, func(t *testing.T) {
+			deletes, execs := 0, 0
+			h := &http.Client{Transport: loadRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				code, body := http.StatusCreated, `{"id":"accepted-new-id",`+field+`}`
+				if req.Method == http.MethodDelete {
+					deletes++
+					code = http.StatusNoContent
+					body = ""
+				} else if req.URL.Path == "/exec" {
+					execs++
+					t.Fatal("invalid response executed")
+				}
+				return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: req}, nil
+			})}
+			cfg := testRunnerConfig()
+			cfg.Region = "us-east-1"
+			cfg.Environment = "production"
+			cfg.Operations = 1
+			cfg.Concurrency = 1
+			client := canaryapi.NewClient(h, "https://api.superserve.ai", "test-key", "multihost.aws.superserve.ai")
+			result, err := (Runner{Config: cfg, Ops: lifecycle.Operations{Client: client, Metrics: metrics.NoopProvider{}}}).Run(context.Background())
+			if err == nil || deletes != 1 || execs != 0 || result.CleanupFailures != 0 {
+				t.Fatalf("err=%v deletes=%d execs=%d result=%+v", err, deletes, execs, result)
+			}
+		})
+	}
+}
+
+type loadRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f loadRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

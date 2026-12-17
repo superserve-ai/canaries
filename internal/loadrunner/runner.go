@@ -59,6 +59,9 @@ type phaseResult struct {
 
 type operationResult struct {
 	SandboxID                string
+	Endpoint                 string
+	VCPUCount                int
+	MemoryMib                int
 	StartedAt                time.Time
 	CompletedAt              time.Time
 	LifecycleDuration        time.Duration
@@ -235,6 +238,9 @@ func (r Runner) runOneWithUnsafeReplacement(ctx context.Context, operation int, 
 	createStarted := r.now()
 	result.Create.Attempted = true
 	request := canaryapi.CreateSandboxRequest{Name: name, FromTemplate: r.Config.Template, TimeoutSeconds: ttlSeconds, AutoDeleteSeconds: ttlSeconds, Metadata: metadata}
+	if r.Config.Region == "us-east-1" {
+		request.Placement = &canaryapi.Placement{Cloud: "aws", Region: "us-east-1"}
+	}
 	if r.Config.Scheduled {
 		// The API restarts timeout_seconds on resume. A fixed one-minute
 		// active-session limit therefore bounds each session after a crash;
@@ -290,6 +296,15 @@ func (r Runner) runOneWithUnsafeReplacement(ctx context.Context, operation int, 
 			err = errors.Join(err, fail(stage, cleanupErr))
 		}
 	}()
+
+	if r.Config.Region == "us-east-1" && (sb.Endpoint != "https://multihost.aws.superserve.ai" || sb.VCPUCount <= 0 || sb.MemoryMib <= 0) {
+		err = fail("create_response", errors.New("AWS create response missing expected public endpoint or positive CPU/RAM shape"))
+		return
+	}
+
+	if r.Config.Region == "us-east-1" {
+		result.Endpoint, result.VCPUCount, result.MemoryMib = sb.Endpoint, sb.VCPUCount, sb.MemoryMib
+	}
 
 	waitStarted := r.now()
 	waitErr := r.waitStatus(ctx, sb.ID, "active", "wait_active", telemetry)
@@ -449,6 +464,9 @@ func (r Runner) logOperationResult(operation int, result operationResult, err er
 		Dur("create_request_duration", result.CreateRequestDuration)
 	if result.SandboxID != "" {
 		event = event.Str("sandbox_id", result.SandboxID).Dur("delete_request_duration", result.DeleteRequestDuration).Dur("delete_duration", result.DeleteDuration)
+		if result.Endpoint != "" {
+			event = event.Str("endpoint", result.Endpoint).Int("vcpu_count", result.VCPUCount).Int("memory_mib", result.MemoryMib)
+		}
 	}
 	if result.Create.Attempted {
 		event = event.Bool("create_outcome_unknown", result.UncertainCreate).Dur("wait_active_duration", result.WaitActiveDuration)

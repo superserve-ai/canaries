@@ -80,6 +80,7 @@ func TestLoadAcceptsKnownProductionTargets(t *testing.T) {
 		apiBaseURL    string
 		previewDomain string
 	}{
+		{region: "us-east-1", apiBaseURL: "https://api.superserve.ai", previewDomain: "multihost.aws.superserve.ai"},
 		{region: "us-central1", apiBaseURL: "https://api.superserve.ai", previewDomain: "sandbox.superserve.ai"},
 		{region: "us-east4", apiBaseURL: "https://api.superserve.ai", previewDomain: "use-sandbox.superserve.ai"},
 		{region: "us-west2", apiBaseURL: "https://usw-api.superserve.ai", previewDomain: "usw-sandbox.superserve.ai"},
@@ -554,5 +555,21 @@ func TestLoadRejectsUnsafeSummaryWebhook(t *testing.T) {
 				t.Fatal("Load accepted unsafe webhook or exposed its credentials")
 			}
 		})
+	}
+}
+
+func TestAWSRejectsUnsupportedScenarioAndWrongGateway(t *testing.T) {
+	for _, scenario := range []string{"resident", "lifecycle"} {
+		t.Run(scenario, func(t *testing.T) {
+			setProductionEnv(t, "us-east-1", "https://api.superserve.ai", "multihost.aws.superserve.ai")
+			t.Setenv("LOAD_TEST_SCENARIO", scenario)
+			if _, err := Load(); err == nil {
+				t.Fatal("unsupported AWS scenario accepted")
+			}
+		})
+	}
+	setProductionEnv(t, "us-east-1", "https://api.superserve.ai", "sandbox.superserve.ai")
+	if _, err := Load(); err == nil {
+		t.Fatal("GCP gateway accepted for AWS")
 	}
 }
