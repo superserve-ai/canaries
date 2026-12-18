@@ -1,0 +1,8 @@
+{
+  "heading": "Find sandboxes with list",
+  "text": "List all sandboxes on the team, or narrow the result with filters. metadata returns only sandboxes matching every key-value pair you pass; status selects one lifecycle state, or any state in a non-empty list; limit and offset page through large lists. The states are starting, active, pausing, paused, resuming, migrating, failed, and deleted (see Lifecycle). const all = await Sandbox.list() const running = await Sandbox.list({ status: \"active\" }) const busy = await Sandbox.list({ status: [\"starting\", \"resuming\", \"migrating\"] })",
+  "paragraphs": [
+    "List all sandboxes on the team, or narrow the result with filters. metadata returns only sandboxes matching every key-value pair you pass; status selects one lifecycle state, or any state in a non-empty list; limit and offset page through large lists. The states are starting, active, pausing, paused, resuming, migrating, failed, and deleted (see Lifecycle)."
+  ],
+  "links": [{ "text": "Lifecycle", "href": "/sandbox/lifecycle" }]
+}
