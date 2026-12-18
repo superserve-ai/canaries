@@ -11,6 +11,28 @@
       "issue_link_status": "Verified Ember owned-channel receipt 1796857003.956199; no deployed fix receipt",
       "owner": "Ember (a52aa87e-b97d-40f3-9455-2140472ad868)",
       "activation_status": "blocked: deployed-fix verification and final human-reviewed PR required"
+    },
+    {
+      "id": "invite-default-team-admin-copy",
+      "test_path": "scripts/pending_fix/console_dec14.mjs",
+      "selector": "invite-default-team-admin-copy",
+      "status": "pending_fix",
+      "scheduled": false,
+      "issue_url": "https://linear.app/superserve/issue/SS-940/default-invitation-dialog-says-owner-instead-of-intended-team-admin",
+      "issue_link_status": "Canonical Nimbus intake supplied December 14; repair TODO, no fix/test receipt",
+      "owner": "Nimbus (7123cba0-9552-4c46-a7f4-9e2bf5b831eb)",
+      "activation_status": "blocked: human final approval, deployed-fix receipt and live outcome verification required"
+    },
+    {
+      "id": "cross-team-terminal-not-found-recovery",
+      "test_path": "scripts/pending_fix/console_dec14.mjs",
+      "selector": "cross-team-terminal-not-found-recovery",
+      "status": "pending_fix",
+      "scheduled": false,
+      "issue_url": "https://linear.app/superserve/issue/SS-941/cross-team-terminal-detail-404-leaves-blank-loading-ui-without",
+      "issue_link_status": "Canonical Nimbus intake supplied December 14; repair TODO, no fix/test receipt",
+      "owner": "Nimbus (7123cba0-9552-4c46-a7f4-9e2bf5b831eb)",
+      "activation_status": "blocked: human final approval, deployed-fix receipt and live outcome verification required"
     }
   ]
 }
