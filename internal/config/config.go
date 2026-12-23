@@ -73,6 +73,7 @@ type Config struct {
 	JanitorThreshold                time.Duration
 	BurstSize                       int
 	SlackWebhookURL                 string
+	LifecycleHeartbeatURL           string
 	SoakDuration                    time.Duration
 	SoakInterval                    time.Duration
 }
@@ -265,6 +266,12 @@ func Load(rawMode string) (Config, error) {
 			if strings.TrimSpace(cfg.APIBaseURL) == "" {
 				return Config{}, errors.New("CANARY_RUNTIME=cloud-run in ui-lifecycle mode requires API_BASE_URL for durable ownership tagging")
 			}
+		}
+		// Only the two production API jobs can report lifecycle success. A local
+		// run or a different scenario must not keep either regional monitor alive.
+		if cfg.Mode == ModeLifecycle && cfg.Environment == "production" && cfg.ProjectID == "rayai-prod" &&
+			(cfg.Region == "us-east4" || cfg.Region == "us-west2") && os.Getenv("CLOUD_RUN_JOB") == "api-canary-"+cfg.Target {
+			cfg.LifecycleHeartbeatURL = strings.TrimSpace(os.Getenv("BETTER_STACK_HEARTBEAT_URL"))
 		}
 	case RuntimeLocal:
 	}
