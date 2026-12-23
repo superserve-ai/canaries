@@ -70,6 +70,8 @@ module "lifecycle" {
   for_each = local.lifecycle_targets
   source   = "../../modules/canary_target"
 
+  lifecycle_heartbeat_version = "1"
+
   project_id                = var.project_id
   job_region                = each.value.job_region
   target_name               = each.key

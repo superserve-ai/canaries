@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -13,7 +15,15 @@ import (
 // follow redirects or propagate request errors, response bodies or URLs.
 var heartbeatURL = regexp.MustCompile(`^https://incidents\.betterstack\.com/api/v1/heartbeat/[A-Za-z0-9_-]+$`)
 
-func sendHeartbeat(ctx context.Context, transport http.RoundTripper, endpoint string) error {
+func sendHeartbeat(ctx context.Context, transport http.RoundTripper, path string) error {
+	payload, err := os.ReadFile(path)
+	if err != nil {
+		return errors.New("could not read lifecycle heartbeat secret")
+	}
+	return requestHeartbeat(ctx, transport, strings.TrimSpace(string(payload)))
+}
+
+func requestHeartbeat(ctx context.Context, transport http.RoundTripper, endpoint string) error {
 	if !heartbeatURL.MatchString(endpoint) {
 		return errors.New("invalid Better Stack heartbeat endpoint")
 	}

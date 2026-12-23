@@ -376,7 +376,7 @@ func TestLifecycleHeartbeatScope(t *testing.T) {
 	t.Setenv("CANARY_API_KEY", "ss_test")
 	t.Setenv("API_BASE_URL", "https://api.example")
 	t.Setenv("PREVIEW_DOMAIN", "preview.example")
-	t.Setenv("BETTER_STACK_HEARTBEAT_URL", " fixture ")
+	t.Setenv("BETTER_STACK_HEARTBEAT_FILE", " fixture ")
 	for _, tc := range []struct {
 		name, env, region, mode, job string
 		enabled                      bool
@@ -398,7 +398,7 @@ func TestLifecycleHeartbeatScope(t *testing.T) {
 				t.Setenv("CANARY_RUNTIME", "local")
 			}
 			if tc.name == "unconfigured" {
-				t.Setenv("BETTER_STACK_HEARTBEAT_URL", "")
+				t.Setenv("BETTER_STACK_HEARTBEAT_FILE", "")
 			}
 			cfg, err := Load(tc.mode)
 			if err != nil {
@@ -408,7 +408,7 @@ func TestLifecycleHeartbeatScope(t *testing.T) {
 			if tc.enabled {
 				want = "fixture"
 			}
-			if cfg.LifecycleHeartbeatURL != want {
+			if cfg.LifecycleHeartbeatFile != want {
 				t.Fatalf("wrong heartbeat configuration for %s", tc.name)
 			}
 		})

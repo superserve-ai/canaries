@@ -73,7 +73,7 @@ type Config struct {
 	JanitorThreshold                time.Duration
 	BurstSize                       int
 	SlackWebhookURL                 string
-	LifecycleHeartbeatURL           string
+	LifecycleHeartbeatFile          string
 	SoakDuration                    time.Duration
 	SoakInterval                    time.Duration
 }
@@ -271,7 +271,7 @@ func Load(rawMode string) (Config, error) {
 		// run or a different scenario must not keep either regional monitor alive.
 		if cfg.Mode == ModeLifecycle && cfg.Environment == "production" && cfg.ProjectID == "rayai-prod" &&
 			(cfg.Region == "us-east4" || cfg.Region == "us-west2") && os.Getenv("CLOUD_RUN_JOB") == "api-canary-"+cfg.Target {
-			cfg.LifecycleHeartbeatURL = strings.TrimSpace(os.Getenv("BETTER_STACK_HEARTBEAT_URL"))
+			cfg.LifecycleHeartbeatFile = strings.TrimSpace(os.Getenv("BETTER_STACK_HEARTBEAT_FILE"))
 		}
 	case RuntimeLocal:
 	}

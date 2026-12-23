@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +31,7 @@ func TestLifecycleHeartbeat(t *testing.T) {
 	}{
 		{"success", 1, false},
 		{"delivery failure", 1, false},
+		{"missing secret", 0, false},
 		{"overlap", 0, false},
 		{"resume failure", 0, true},
 		{"cleanup failure", 0, true},
@@ -79,9 +82,15 @@ func TestLifecycleHeartbeat(t *testing.T) {
 				},
 			}
 			calls := 0
+			path := filepath.Join(t.TempDir(), "url")
+			if tc.name != "missing secret" {
+				if err := os.WriteFile(path, []byte(testHeartbeat+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			r := Runner{
 				Config: config.Config{
-					Mode: config.ModeLifecycle, LifecycleHeartbeatURL: testHeartbeat,
+					Mode: config.ModeLifecycle, LifecycleHeartbeatFile: path,
 					RunTimeout: time.Minute, CommandTimeout: time.Second, DeleteTimeout: time.Second,
 					PollInterval: time.Millisecond, PreviewTimeout: time.Second, PreviewPort: 18080,
 				},
@@ -109,7 +118,7 @@ func TestLifecycleHeartbeat(t *testing.T) {
 			if err := r.Run(ctx); (err != nil) != tc.wantErr || calls != tc.wantCalls {
 				t.Fatalf("run error = %v, heartbeat calls = %d", err, calls)
 			}
-			if strings.Contains(logs.String(), "fixture-token") || strings.Contains(logs.String(), "lifecycle heartbeat failed") != (tc.name == "delivery failure") {
+			if strings.Contains(logs.String(), "fixture-token") || strings.Contains(logs.String(), "lifecycle heartbeat failed") != (tc.name == "delivery failure" || tc.name == "missing secret") {
 				t.Fatal("heartbeat delivery logs must report errors without disclosing the endpoint")
 			}
 		})
@@ -128,7 +137,7 @@ func TestHeartbeatRejectsRedirectAndMalformedEndpoints(t *testing.T) {
 	})
 	for _, endpoint := range []string{testHeartbeat, testHeartbeat + "/fail", testHeartbeat + "?extra=x",
 		strings.Replace(testHeartbeat, "https:", "http:", 1), strings.Replace(testHeartbeat, "incidents.", "other.", 1)} {
-		if err := sendHeartbeat(t.Context(), transport, endpoint); err == nil || strings.Contains(err.Error(), "fixture-token") {
+		if err := requestHeartbeat(t.Context(), transport, endpoint); err == nil || strings.Contains(err.Error(), "fixture-token") {
 			t.Fatal("expected a redacted delivery error")
 		}
 	}
