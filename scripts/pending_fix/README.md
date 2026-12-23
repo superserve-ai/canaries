@@ -66,7 +66,7 @@ Logging, AWS returned-endpoint, Google/user-browser, and devbox-retry holds rema
 Manual production QA only. Use Node 24+. Before execution, retain a timestamped
 receipt for the actual test principal, full approved team UUID, membership,
 owned disposable fixture scope and verified AWS us-east-1 routing. Set
-`QA_VERIFIED_AT` to that ISO timestamp (under five minutes old),
+`QA_VERIFIED_AT` to that UTC timestamp (`YYYY-MM-DDTHH:mm:ss.sssZ`) (under five minutes old),
 `QA_USE1_ORIGIN` to the independently verified HTTPS guest origin without a
 trailing slash, and `SUPERSERVE_API_KEY` to the corresponding QA key.
 The timestamp attests to external checks; the script only checks team scope.

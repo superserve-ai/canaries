@@ -18,7 +18,7 @@ function controlFor(key) {
   return (path, method, status, body) => request(api + path, method, { 'X-API-Key': key }, status, body);
 }
 
-export async function reproduce(guestOrigin, key) {
+async function reproduce(guestOrigin, key) {
   const control = controlFor(key);
   const name = `qa-use1-${randomUUID().slice(0, 13)}`;
   console.log(new Date().toISOString(), name, 'aws/us-east-1');
@@ -47,8 +47,11 @@ export async function reproduce(guestOrigin, key) {
 export async function run(args, env) {
   const { SUPERSERVE_API_KEY: key, QA_USE1_ORIGIN: origin, QA_VERIFIED_AT: verified } = env;
   const age = Date.now() - Date.parse(verified);
-  if (args.length !== 1 || args[0] !== 'aws-use1-create' || !key || !(age >= 0 && age < 300000) ||
-      !/^https:\/\/[a-z0-9.-]+\.superserve\.ai$/.test(origin)) return 2;
+  const validOrigin = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+superserve\.ai$/;
+  const validReceipt = Number.isFinite(age) && age >= 0 && age < 300000 &&
+    new Date(verified).toISOString() === verified;
+  if (args.length !== 1 || args[0] !== 'aws-use1-create' || !key?.trim() ||
+      !validReceipt || !validOrigin.test(origin)) return 2;
   const control = controlFor(key);
   try {
     const team = await control('/billing/capabilities', 'GET', 200);
