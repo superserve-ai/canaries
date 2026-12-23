@@ -36,6 +36,10 @@ for (const [label, override, args = [selector]] of [
   ['blank key', { SUPERSERVE_API_KEY: ' ' }],
   ['invalid receipt', { QA_VERIFIED_AT: 'invalid' }],
   ['future receipt', { QA_VERIFIED_AT: at(-1) }],
+  ['noncanonical receipt', { QA_VERIFIED_AT: at(0).replace('.000Z', 'Z') }],
+  ['leading hyphen', { QA_USE1_ORIGIN: 'https://-a.superserve.ai' }],
+  ['trailing hyphen', { QA_USE1_ORIGIN: 'https://a-.superserve.ai' }],
+  ['long label', { QA_USE1_ORIGIN: `https://${'a'.repeat(64)}.superserve.ai` }],
   ['expired receipt', { QA_VERIFIED_AT: at(300000) }],
   ['insecure origin', { QA_USE1_ORIGIN: 'http://fixture.superserve.ai' }],
   ['empty label', { QA_USE1_ORIGIN: 'https://a..superserve.ai' }],
@@ -57,6 +61,16 @@ const exec = `POST ${origin}/exec`;
 const remove = `DELETE ${api}/sandboxes/${id}`;
 const inspect = `GET ${api}/sandboxes/${id}`;
 const lifecycle = [team, create, exec, remove, inspect];
+
+for (const status of [200, 403]) {
+  test(`capabilities ${status} with invalid body blocks creation`, async t => {
+    t.mock.method(Date, 'now', () => now);
+    const fetch = t.mock.method(globalThis, 'fetch', () => new Response('invalid', { status }));
+    assert.equal(await run([selector], env), 2);
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(fetch.mock.calls[0].arguments[0], `${api}/billing/capabilities`);
+  });
+}
 
 for (const [outcome, code, expected = lifecycle] of [
   ['success', 0],
