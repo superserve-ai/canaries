@@ -60,3 +60,23 @@ PR or an unexplained pass does not prove deployment or repair.
 
 PD03 code-language/concurrency remains NOT RUN. All API818/authprobe401, Cloud
 Logging, AWS returned-endpoint, Google/user-browser, and devbox-retry holds remain.
+
+## aws-use1-create (SS-960)
+
+Manual production QA only. Use Node 24+. Before execution, retain a timestamped
+receipt for the actual test principal, full approved team UUID, membership,
+owned disposable fixture scope and verified AWS us-east-1 routing. Set
+`QA_VERIFIED_AT` to that UTC timestamp (`YYYY-MM-DDTHH:mm:ss.sssZ`) (under five minutes old),
+`QA_USE1_ORIGIN` to the independently verified HTTPS guest origin without a
+trailing slash, and `SUPERSERVE_API_KEY` to the corresponding QA key.
+The timestamp attests to external checks; the script only checks team scope.
+
+```sh
+node scripts/pending_fix/aws_use1_create.mjs aws-use1-create
+```
+
+Exit 2 blocks on missing preflight. Exit 1 fails the journey. Reconcile any
+uncertain creation or cleanup by exact team and printed name before retrying.
+Exit 0 requires create, returned-route marker execution and deletion with 404.
+Independently verify actual placement before release sign-off. A 503 does not
+establish a capacity cause or a release regression. Keep this unscheduled.
