@@ -11,6 +11,16 @@
       "issue_link_status": "Verified Ember owned-channel receipt 1796857003.956199; no deployed fix receipt",
       "owner": "Ember (a52aa87e-b97d-40f3-9455-2140472ad868)",
       "activation_status": "blocked: deployed-fix verification and final human-reviewed PR required"
+    },
+    {
+      "id": "aws-use1-create",
+      "test_path": "scripts/pending_fix/aws_use1_create.mjs",
+      "selector": "aws-use1-create",
+      "status": "pending_fix",
+      "scheduled": false,
+      "issue_url": "https://linear.app/superserve/issue/SS-960/investigate-aws-us-east-1-sandbox-create-503-on-explicit-placement",
+      "owner": "Forge",
+      "activation_status": "blocked: availability contract, deployed remediation, Sol live verification and separate human approval required"
     }
   ]
 }
