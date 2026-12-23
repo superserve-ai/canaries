@@ -367,3 +367,50 @@ func TestUILifecycleCloudRunLockingAndTagging(t *testing.T) {
 		}
 	})
 }
+
+func TestLifecycleHeartbeatScope(t *testing.T) {
+	t.Setenv("CANARY_RUNTIME", "cloud-run")
+	t.Setenv("GCP_PROJECT_ID", "rayai-prod")
+	t.Setenv("LOCK_BUCKET", "test-locks")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "https://collector.example/v1/metrics")
+	t.Setenv("CANARY_API_KEY", "ss_test")
+	t.Setenv("API_BASE_URL", "https://api.example")
+	t.Setenv("PREVIEW_DOMAIN", "preview.example")
+	t.Setenv("BETTER_STACK_HEARTBEAT_FILE", " fixture ")
+	for _, tc := range []struct {
+		name, env, region, mode, job string
+		enabled                      bool
+	}{
+		{"east", "production", "us-east4", "lifecycle", "api-canary-production-us-east4", true},
+		{"west", "production", "us-west2", "lifecycle", "api-canary-production-us-west2", true},
+		{"staging", "staging", "us-central1", "lifecycle", "api-canary-staging-us-central1", false},
+		{"other job", "production", "us-east4", "lifecycle", "api-canary-production-us-west2", false},
+		{"other mode", "production", "us-east4", "snapshot", "api-canary-production-us-east4", false},
+		{"local", "production", "us-east4", "lifecycle", "api-canary-production-us-east4", false},
+		{"unconfigured", "production", "us-east4", "lifecycle", "api-canary-production-us-east4", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CANARY_ENVIRONMENT", tc.env)
+			t.Setenv("CANARY_REGION", tc.region)
+			t.Setenv("CANARY_TARGET", tc.env+"-"+tc.region)
+			t.Setenv("CLOUD_RUN_JOB", tc.job)
+			if tc.name == "local" {
+				t.Setenv("CANARY_RUNTIME", "local")
+			}
+			if tc.name == "unconfigured" {
+				t.Setenv("BETTER_STACK_HEARTBEAT_FILE", "")
+			}
+			cfg, err := Load(tc.mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if tc.enabled {
+				want = "fixture"
+			}
+			if cfg.LifecycleHeartbeatFile != want {
+				t.Fatalf("wrong heartbeat configuration for %s", tc.name)
+			}
+		})
+	}
+}

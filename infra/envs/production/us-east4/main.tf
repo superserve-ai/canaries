@@ -31,6 +31,8 @@ resource "google_project_service" "telemetry" {
 module "lifecycle" {
   source = "../../../modules/canary_target"
 
+  lifecycle_heartbeat_version = "1"
+
   project_id                = var.project_id
   job_region                = var.job_region
   target_name               = "production-us-east4"

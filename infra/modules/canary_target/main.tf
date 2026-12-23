@@ -8,6 +8,8 @@ locals {
   runtime_sa_prefix   = { lifecycle = "apicn", template = "apicnt", snapshot = "apicnsnap", burst = "apicnb", dax = "apicnd", soak = "apicnsoak" }[var.scenario]
   scheduler_sa_prefix = { lifecycle = "apicns", template = "apicnts", snapshot = "apicnsnaps", burst = "apicnbs", dax = "apicnds", soak = "apicnsoaks" }[var.scenario]
   api_key_secret_id   = var.create_api_key_secret ? google_secret_manager_secret.api_key[0].secret_id : var.api_key_secret_name
+  heartbeat_secret    = "canary-lifecycle-heartbeat-${var.target_name}"
+  heartbeat_mount     = "/var/run/secrets/canary-heartbeat"
   lifecycle_run_logs_query = format(
     "resource.type%%3D%%22cloud_run_job%%22%%0Aresource.labels.job_name%%3D%%22%s%%22%%0Alabels.%%22run.googleapis.com/execution_name%%22%%3D%%22$${log.extracted_label.execution_name}%%22",
     google_cloud_run_v2_job.lifecycle.name,
@@ -71,6 +73,26 @@ resource "google_secret_manager_secret_iam_member" "slack_webhook_accessor" {
   member    = "serviceAccount:${google_service_account.runtime.email}"
 }
 
+resource "google_secret_manager_secret_iam_member" "heartbeat_accessor" {
+  count     = var.lifecycle_heartbeat_version == null ? 0 : 1
+  project   = var.project_id
+  secret_id = local.heartbeat_secret
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.runtime.email}"
+
+  lifecycle {
+    precondition {
+      condition = (
+        var.scenario == "lifecycle" && var.scheduler_enabled &&
+        var.project_id == "rayai-prod" && var.environment == "production" &&
+        contains(["us-east4", "us-west2"], var.target_region) &&
+        var.target_name == "production-${var.target_region}"
+      )
+      error_message = "Heartbeats require a scheduled production API lifecycle target in us-east4 or us-west2."
+    }
+  }
+}
+
 resource "google_cloud_run_v2_job" "lifecycle" {
   project             = var.project_id
   name                = local.lifecycle_job_name
@@ -80,6 +102,7 @@ resource "google_cloud_run_v2_job" "lifecycle" {
   depends_on = [
     google_secret_manager_secret_iam_member.runtime_accessor,
     google_secret_manager_secret_iam_member.slack_webhook_accessor,
+    google_secret_manager_secret_iam_member.heartbeat_accessor,
   ]
 
   template {
@@ -107,10 +130,38 @@ resource "google_cloud_run_v2_job" "lifecycle" {
           }
         }
       }
+      # Defer reading the optional URL until the lifecycle checks have finished.
+      dynamic "volumes" {
+        for_each = google_secret_manager_secret_iam_member.heartbeat_accessor
+        content {
+          name = "heartbeat"
+          secret {
+            secret = volumes.value.secret_id
+            items {
+              version = var.lifecycle_heartbeat_version
+              path    = "url"
+            }
+          }
+        }
+      }
       containers {
         image = var.image
         args  = ["-mode", var.scenario]
 
+        dynamic "volume_mounts" {
+          for_each = google_secret_manager_secret_iam_member.heartbeat_accessor
+          content {
+            name       = "heartbeat"
+            mount_path = local.heartbeat_mount
+          }
+        }
+        dynamic "env" {
+          for_each = google_secret_manager_secret_iam_member.heartbeat_accessor
+          content {
+            name  = "BETTER_STACK_HEARTBEAT_FILE"
+            value = "${local.heartbeat_mount}/url"
+          }
+        }
         env {
           name  = "CANARY_MODE"
           value = var.scenario

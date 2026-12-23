@@ -54,6 +54,13 @@ jobs:
       - name: Resident inventory evidence regression
         run: python3 -m unittest discover -s scripts -p 'test_resident_inventory.py' -v
 
+      - name: Canary target Terraform tests
+        run: |
+          set -euo pipefail
+          cd infra/modules/canary_target
+          terraform init -backend=false -input=false
+          terraform test
+
       - name: Daily load Terraform tests
         run: |
           set -euo pipefail

@@ -162,3 +162,14 @@ variable "slack_webhook_secret_name" {
   default     = ""
   description = "Secret holding a Slack incoming webhook; the run posts its benchmark summary there"
 }
+
+variable "lifecycle_heartbeat_version" {
+  type        = string
+  default     = null
+  description = "Pinned version of the regional Better Stack secret. Leave null to disable lifecycle heartbeats."
+
+  validation {
+    condition     = var.lifecycle_heartbeat_version == null || can(regex("^[1-9][0-9]*$", var.lifecycle_heartbeat_version))
+    error_message = "Choose an enabled numeric secret version."
+  }
+}

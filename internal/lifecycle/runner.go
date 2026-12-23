@@ -234,6 +234,14 @@ func (r Runner) Run(ctx context.Context) error {
 		Str("result", result).
 		Dur("duration", duration).
 		Msg(scenario + " canary completed")
+
+	// runLifecycle has already finalized the sandbox. Skipped runs and
+	// failures (including a failed deletion) return before this point.
+	if r.Config.Mode == config.ModeLifecycle && r.Config.LifecycleHeartbeatFile != "" && runResult.SandboxID != "" && ctx.Err() == nil {
+		if err := sendHeartbeat(ctx, r.httpClient().Transport, r.Config.LifecycleHeartbeatFile); err != nil {
+			log.Warn().Err(err).Str("run_id", runID).Msg("lifecycle heartbeat failed")
+		}
+	}
 	return nil
 }
 

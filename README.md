@@ -40,6 +40,10 @@ Per run it:
 7. verifies the deterministic public preview URL returns the exact run token
 8. deletes the sandbox in a best-effort cleanup path
 
+The production API lifecycle jobs in `us-east4` and `us-west2` each notify a separate Better Stack heartbeat after a successful run including preview verification and deletion. A direct execution of the same job also counts. Overlapping runs that skip work, failures, cancellations and other scenarios send nothing. With a five-minute schedule and ten minutes of grace, Better Stack opens an incident after 15 minutes without a success once the first ping has arrived.
+
+Each job reads its own `canary-lifecycle-heartbeat-<target>` secret from a mounted file at the end of the run. To rotate, add a Secret Manager version, change `lifecycle_heartbeat_version` in that region's Terraform root, deploy and verify the next scheduled ping in Better Stack before retiring the old version. Keep the URL out of logs, Terraform and manual tests. Check Cloud Run for `lifecycle heartbeat failed` if a successful run is missing in Better Stack. A failed delivery leaves the lifecycle result intact.
+
 The template canary runs hourly as its own Cloud Run Job with its own lock and alerts. Per run it:
 1. creates a template whose single build step writes the run token to `/opt/canary/build-token`
 2. polls the build until it is ready, failed, or cancelled
