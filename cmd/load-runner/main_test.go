@@ -298,6 +298,9 @@ func (h *cliHarness) assertTerminal(t *testing.T, result string) {
 	if len(h.summaries) != 1 {
 		t.Fatalf("summary posts=%d, want exactly one", len(h.summaries))
 	}
+	if !strings.HasPrefix(h.summaries[0], "[Staging | target unknown | job ") || !strings.Contains(h.summaries[0], " | load]\n") {
+		t.Errorf("missing load identity: %s", h.summaries[0])
+	}
 	if len(h.unexpected) != 0 {
 		t.Fatalf("unexpected requests: %v", h.unexpected)
 	}

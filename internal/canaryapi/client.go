@@ -165,10 +165,14 @@ func (e *HTTPStatusError) Error() string {
 }
 
 func (c *Client) CreateSandbox(ctx context.Context, req CreateSandboxRequest) (Sandbox, error) {
-	var out Sandbox
+	var out struct {
+		Sandbox
+		Placement json.RawMessage `json:"placement"`
+	}
 	err := c.doJSON(ctx, http.MethodPost, "/sandboxes", req, &out)
+	recordPlacement(ctx, out.Placement, err)
 	c.rememberRoutingHint(out.ID, out.RoutingHint)
-	return out, err
+	return out.Sandbox, err
 }
 
 func (c *Client) GetSandbox(ctx context.Context, id string) (Sandbox, error) {

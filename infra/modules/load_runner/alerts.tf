@@ -1,7 +1,15 @@
+module "notification_context" {
+  source        = "../notification_context"
+  environment   = var.environment
+  api_base_url  = var.api_base_url
+  job_region    = var.job_region
+  workload_kind = "load"
+}
+
 resource "google_monitoring_alert_policy" "terminal_failure" {
   count                 = var.create_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "Daily Load ${var.target_name}: run or summary delivery failed"
+  display_name          = "${module.notification_context.prefix} Daily Load ${var.target_name}: run or summary delivery failed"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -24,9 +32,11 @@ resource "google_monitoring_alert_policy" "terminal_failure" {
           OR (jsonPayload.message="load test completed" AND jsonPayload.result="failure"))
       EOT
       label_extractors = {
-        execution_name = "EXTRACT(labels.\"run.googleapis.com/execution_name\")"
-        run_id         = "EXTRACT(jsonPayload.run_id)"
-        error          = "EXTRACT(jsonPayload.error)"
+        workload_cloud  = "EXTRACT(jsonPayload.workload_cloud)"
+        workload_region = "EXTRACT(jsonPayload.workload_region)"
+        execution_name  = "EXTRACT(labels.\"run.googleapis.com/execution_name\")"
+        run_id          = "EXTRACT(jsonPayload.run_id)"
+        error           = "EXTRACT(jsonPayload.error)"
       }
     }
   }
@@ -37,6 +47,9 @@ resource "google_monitoring_alert_policy" "terminal_failure" {
   }
   documentation {
     content   = <<-EOT
+      ${module.notification_context.prefix}
+      Reported sandbox placement (blank means unknown): $${log.extracted_label.workload_cloud} $${log.extracted_label.workload_region}
+
       The daily load run for ${var.target_name} failed to start, complete operations, clean up, or deliver its benchmark summary.
       Run ID: $${log.extracted_label.run_id}
       Error: $${log.extracted_label.error}
@@ -46,7 +59,7 @@ resource "google_monitoring_alert_policy" "terminal_failure" {
     EOT
     mime_type = "text/markdown"
   }
-  user_labels = local.labels
+  user_labels = merge(local.labels, module.notification_context.labels)
 }
 
 # The platform metric also covers image/secret startup errors, OOM, and task
@@ -54,7 +67,7 @@ resource "google_monitoring_alert_policy" "terminal_failure" {
 resource "google_monitoring_alert_policy" "execution_failure" {
   count                 = var.create_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "Daily Load ${var.target_name}: Cloud Run execution failed"
+  display_name          = "${module.notification_context.prefix} Daily Load ${var.target_name}: Cloud Run execution failed"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -82,16 +95,16 @@ resource "google_monitoring_alert_policy" "execution_failure" {
 
   alert_strategy { auto_close = "1800s" }
   documentation {
-    content   = "Cloud Run reports a failed daily load execution for ${var.target_name}. Inspect ${local.job_name} in ${var.job_region} for image or secret startup failures, task timeouts, memory exhaustion, or terminal application errors."
+    content   = "${module.notification_context.prefix}\n\nCloud Run reports a failed daily load execution for ${var.target_name}. Inspect ${local.job_name} in ${var.job_region} for image or secret startup failures, task timeouts, memory exhaustion, or terminal application errors."
     mime_type = "text/markdown"
   }
-  user_labels = local.labels
+  user_labels = merge(local.labels, module.notification_context.labels)
 }
 
 resource "google_monitoring_alert_policy" "scheduler_failure" {
   count                 = var.create_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "Daily Load ${var.target_name}: Scheduler dispatch failed"
+  display_name          = "${module.notification_context.prefix} Daily Load ${var.target_name}: Scheduler dispatch failed"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -112,8 +125,8 @@ resource "google_monitoring_alert_policy" "scheduler_failure" {
     auto_close = "1800s"
   }
   documentation {
-    content   = "Cloud Scheduler failed to invoke the daily load job for ${var.target_name}. Inspect ${local.scheduler_name} in ${var.job_region}, its OAuth identity, and the job-scoped run.invoker grant. A late manual retry may be rejected by the runtime window guard; do not widen the window to force a run."
+    content   = "${module.notification_context.prefix}\n\nCloud Scheduler failed to invoke the daily load job for ${var.target_name}. Inspect ${local.scheduler_name} in ${var.job_region}, its OAuth identity, and the job-scoped run.invoker grant. A late manual retry may be rejected by the runtime window guard; do not widen the window to force a run."
     mime_type = "text/markdown"
   }
-  user_labels = local.labels
+  user_labels = merge(local.labels, module.notification_context.labels)
 }

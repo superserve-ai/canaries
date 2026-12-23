@@ -21,7 +21,7 @@ func (s Summary) Report(cfg Config, runErr error) string {
 	}
 	var out strings.Builder
 	fmt.Fprintln(&out, "*Load Testing Results*")
-	fmt.Fprintf(&out, "Environment: %s | Region: %s | Target: %s\n", cfg.Environment, cfg.Region, cfg.Target)
+	fmt.Fprintf(&out, "Environment: %s | Configured region: %s | Target: %s\n", cfg.Environment, cfg.Region, cfg.Target)
 	fmt.Fprintf(&out, "Run ID: %s\n", cfg.RunID)
 	outcome := "succeeded"
 	switch {

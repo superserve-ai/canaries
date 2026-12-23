@@ -17,6 +17,7 @@ locals {
   )
   environment_variables = {
     CANARY_ENVIRONMENT                 = var.environment
+    CANARY_JOB_REGION                  = var.job_region
     CANARY_REGION                      = var.target_region
     CANARY_TARGET                      = var.target_name
     CANARY_RUNTIME                     = "cloud-run"

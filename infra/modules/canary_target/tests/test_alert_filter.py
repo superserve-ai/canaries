@@ -106,8 +106,10 @@ class TerminalAlertTest(unittest.TestCase):
             "template_id": "jsonPayload.template_id",
             "build_id": "jsonPayload.build_id",
             "build_error": "jsonPayload.build_error",
+            "workload_cloud": "jsonPayload.workload_cloud",
+            "workload_region": "jsonPayload.workload_region",
         })
-        for field in ("sandbox_id", "failed_step"):
+        for field in ("sandbox_id", "failed_step", "workload_cloud", "workload_region"):
             self.assertIn("$${log.extracted_label." + field + "}", self.policy)
         encoded = re.search(
             r'lifecycle_run_logs_query\s*=\s*format\(\s*"([^"]+)"', self.source
@@ -131,6 +133,22 @@ class TerminalAlertTest(unittest.TestCase):
         self.assertRegex(self.policy, r'auto_close\s*=\s*"1800s"')
         self.assertEqual(self.policy.count("condition_matched_log {"), 1)
         self.assertRegex(self.policy, r"notification_channels\s*=\s*var.notification_channel_ids")
+
+    def test_all_policy_families_have_static_identity(self):
+        for path in ("canary_target/main.tf", "janitor/main.tf", "load_runner/alerts.tf"):
+            with self.subTest(path=path):
+                source = (INFRA / "modules" / path).read_text()
+                policies = source.split('resource "google_monitoring_alert_policy"')[1:]
+                self.assertEqual(len(policies), 3)
+                for policy in policies:
+                    self.assertIn('${module.notification_context.prefix}', policy.split("conditions {", 1)[0])
+                    self.assertIn("merge(local.labels, module.notification_context.labels)", policy)
+                    self.assertRegex(policy, r"notification_channels\s*=\s*var.notification_channel_ids")
+        shared = (INFRA / TARGETS["staging-us-central1"]).read_text().split(
+            'resource "google_monitoring_alert_policy" "metrics_shutdown_failed"', 1
+        )[1]
+        self.assertIn("[Staging shared | target unknown | job GCP unknown]", shared)
+        self.assertRegex(shared, r'workload_kind\s*=\s*"unknown"')
 
     def test_targets_use_shared_module(self):
         for target, path in TARGETS.items():

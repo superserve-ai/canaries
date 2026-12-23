@@ -218,6 +218,10 @@ resource "google_cloud_run_v2_job" "load_runner" {
           value = "staging"
         }
         env {
+          name  = "CANARY_JOB_REGION"
+          value = var.job_region
+        }
+        env {
           name  = "CANARY_REGION"
           value = "us-central1"
         }
@@ -405,7 +409,7 @@ resource "google_project_iam_member" "deployment_alerting" {
 resource "google_monitoring_alert_policy" "metrics_shutdown_failed" {
   count                 = var.create_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "staging API canary: metrics shutdown failed"
+  display_name          = "[Staging shared | target unknown | job GCP unknown] staging API canary: metrics shutdown failed"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -434,9 +438,17 @@ resource "google_monitoring_alert_policy" "metrics_shutdown_failed" {
   }
 
   documentation {
-    content   = "The canary completed, but metrics export shutdown failed. Review the Cloud Run Job logs and verify OTLP connectivity before treating the run as healthy."
+    content   = "The project-wide Cloud Run filter saw a metrics shutdown failure. The job and its workload are not necessarily a canary. Review the Cloud Run Job logs and verify OTLP connectivity before treating the run as healthy."
     mime_type = "text/markdown"
   }
 
-  user_labels = local.labels
+  user_labels = merge(local.labels, {
+    scope            = "shared"
+    realm            = "unknown"
+    workload_cloud   = "unknown"
+    workload_region  = "unknown"
+    workload_kind    = "unknown"
+    execution_cloud  = "gcp"
+    execution_region = "unknown"
+  })
 }
