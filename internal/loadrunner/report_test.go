@@ -27,7 +27,7 @@ func TestReportUsesUntrimmedNearestRankWithoutMutatingSamples(t *testing.T) {
 	if !reflect.DeepEqual(samples, before) {
 		t.Fatal("Report reordered retained samples")
 	}
-	for _, want := range []string{"*Load Testing Results*", "Environment: staging | Region: us-central1 | Target: staging-us-central1", "Run ID: test-run", "Concurrency: 10 configured, 0 peak", "100 total, 100 started, 100 succeeded, 0 failed, 0 unstarted", "Wall time: 2.000 s", "Success rate: 100.00% of started", "50.000 lifecycles/s", "p50(ms)", "p95(ms)", "p99(ms)", "successful phase completions only"} {
+	for _, want := range []string{"*Load Testing Results*", "Environment: staging | Configured region: us-central1 | Target: staging-us-central1", "Run ID: test-run", "Concurrency: 10 configured, 0 peak", "100 total, 100 started, 100 succeeded, 0 failed, 0 unstarted", "Wall time: 2.000 s", "Success rate: 100.00% of started", "50.000 lifecycles/s", "p50(ms)", "p95(ms)", "p99(ms)", "successful phase completions only"} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("Report missing %q:\n%s", want, report)
 		}

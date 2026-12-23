@@ -15,6 +15,7 @@ import (
 	"github.com/superserve-ai/canaries/internal/config"
 	"github.com/superserve-ai/canaries/internal/lock"
 	"github.com/superserve-ai/canaries/internal/metrics"
+	"github.com/superserve-ai/canaries/internal/notification"
 	"github.com/superserve-ai/canaries/internal/sandboxmetadata"
 	"github.com/superserve-ai/canaries/internal/slack"
 )
@@ -179,6 +180,7 @@ func (r Runner) Run(ctx context.Context) error {
 		Str("region", r.Config.Region).
 		Msg(scenario + " canary started")
 
+	ctx, placements := canaryapi.TrackPlacements(ctx)
 	var runResult RunResult
 	switch r.Config.Mode {
 	case config.ModeTemplate:
@@ -199,7 +201,9 @@ func (r Runner) Run(ctx context.Context) error {
 		result = "success"
 	}
 	duration := r.Clock().Sub(start)
+	identity := notification.ForRun(r.Config.Environment, r.Config.APIBaseURL, "synthetic", placements.Common())
 	if runResult.Report != "" {
+		runResult.Report = identity.Prefix + "\n" + runResult.Report
 		log.Info().Str("run_id", runID).Str("summary", runResult.Report).Msg(scenario + " summary")
 	}
 	if runResult.Report != "" && r.Config.SlackWebhookURL != "" {
@@ -214,6 +218,8 @@ func (r Runner) Run(ctx context.Context) error {
 			Err(err).
 			Str("run_id", runID).
 			Str("sandbox_id", runResult.SandboxID).
+			Str("workload_cloud", identity.WorkloadCloud).
+			Str("workload_region", identity.WorkloadRegion).
 			Str("result", result).
 			Str("failed_step", runResult.FailedStep).
 			Dur("duration", duration)

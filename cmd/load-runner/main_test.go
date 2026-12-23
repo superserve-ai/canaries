@@ -158,6 +158,7 @@ type cliHarness struct {
 	locker          *cliLocker
 	logs            *bytes.Buffer
 	createFail      bool
+	createBodies    []string
 	execFail        bool
 	deleteFail      bool
 	onExec          func(context.Context)
@@ -223,18 +224,22 @@ func (h *cliHarness) roundTrip(req *http.Request) (*http.Response, error) {
 		return cliResponse(h.summaryStatus, "test webhook response"), nil
 	}
 	h.sandboxRequests++
+	apiRequest := "https://"+req.URL.Host == h.cfg.APIBaseURL
 	switch {
-	case req.URL.Hostname() == "api-staging.superserve.ai" && req.Method == http.MethodPost && req.URL.Path == "/sandboxes":
+	case apiRequest && req.Method == http.MethodPost && req.URL.Path == "/sandboxes":
 		h.events.add("create")
 		h.creates++
 		if h.createFail {
 			return cliResponse(http.StatusServiceUnavailable, `{"error":"create unavailable"}`), nil
 		}
+		if h.creates <= len(h.createBodies) {
+			return cliResponse(http.StatusCreated, h.createBodies[h.creates-1]), nil
+		}
 		return cliResponse(http.StatusCreated, `{"id":"sandbox-1","status":"creating","access_token":"private-access-token"}`), nil
-	case req.URL.Hostname() == "api-staging.superserve.ai" && req.Method == http.MethodGet && req.URL.Path == "/sandboxes/sandbox-1":
+	case apiRequest && req.Method == http.MethodGet && req.URL.Path == "/sandboxes/sandbox-1":
 		h.events.add("get_active")
 		return cliResponse(http.StatusOK, `{"id":"sandbox-1","status":"active"}`), nil
-	case req.URL.Hostname() == "staging-sandbox.superserve.ai" && req.Method == http.MethodPost && req.URL.Path == "/exec":
+	case req.URL.Hostname() == h.cfg.PreviewDomain && req.Method == http.MethodPost && req.URL.Path == "/exec":
 		h.events.add("exec")
 		if h.onExec != nil {
 			h.onExec(req.Context())
@@ -246,7 +251,7 @@ func (h *cliHarness) roundTrip(req *http.Request) (*http.Response, error) {
 			return cliResponse(http.StatusOK, `{"stdout":"superserve-load-test","exit_code":7}`), nil
 		}
 		return cliResponse(http.StatusOK, `{"stdout":"superserve-load-test","exit_code":0}`), nil
-	case req.URL.Hostname() == "api-staging.superserve.ai" && req.Method == http.MethodDelete && req.URL.Path == "/sandboxes/sandbox-1":
+	case apiRequest && req.Method == http.MethodDelete && req.URL.Path == "/sandboxes/sandbox-1":
 		h.events.add("delete")
 		h.deletes++
 		h.cleanupContexts = append(h.cleanupContexts, req.Context().Err())
@@ -295,8 +300,16 @@ func (h *cliHarness) deps() runDependencies {
 
 func (h *cliHarness) assertTerminal(t *testing.T, result string) {
 	t.Helper()
+	h.assertTerminalIdentity(t, result, "[Staging | target unknown | job ", "unknown", "unknown")
+}
+
+func (h *cliHarness) assertTerminalIdentity(t *testing.T, result, prefix, cloud, region string) {
+	t.Helper()
 	if len(h.summaries) != 1 {
 		t.Fatalf("summary posts=%d, want exactly one", len(h.summaries))
+	}
+	if !strings.HasPrefix(h.summaries[0], prefix) || !strings.Contains(h.summaries[0], " | load]\n") {
+		t.Errorf("missing load identity: %s", h.summaries[0])
 	}
 	if len(h.unexpected) != 0 {
 		t.Fatalf("unexpected requests: %v", h.unexpected)
@@ -313,6 +326,9 @@ func (h *cliHarness) assertTerminal(t *testing.T, result string) {
 		switch entry["message"] {
 		case "load test completed":
 			terminal++
+			if entry["workload_cloud"] != cloud || entry["workload_region"] != region {
+				t.Errorf("terminal placement=%v/%v, want %s/%s", entry["workload_cloud"], entry["workload_region"], cloud, region)
+			}
 			if entry["result"] != result {
 				t.Errorf("terminal result=%v, want %s", entry["result"], result)
 			}
@@ -343,6 +359,36 @@ func assertEventOrder(t *testing.T, events []string, required ...string) {
 	}
 	if next != len(required) {
 		t.Fatalf("event order %v does not contain %v", events, required)
+	}
+}
+
+func TestRunConfiguredReportsCommonPlacement(t *testing.T) {
+	t.Setenv("CLOUD_RUN_JOB", "daily")
+	t.Setenv("CANARY_JOB_REGION", "us-east4")
+	const ohio = `{"id":"sandbox-1","status":"creating","access_token":"private-access-token","placement":{"cloud":"aws","region":"us-east-2"}}`
+	const virginia = `{"id":"sandbox-1","status":"creating","access_token":"private-access-token","placement":{"cloud":"aws","region":"us-east-1"}}`
+	for _, tc := range []struct {
+		name                  string
+		creates               []string
+		target, cloud, region string
+	}{
+		{"confirmed", []string{ohio, ohio}, "AWS Ohio us-east-2", "aws", "us-east-2"},
+		{"mixed", []string{ohio, virginia}, "unknown", "unknown", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newCLIHarness(t)
+			h.cfg.Environment, h.cfg.Region, h.cfg.Target = "production", "us-east4", "production-us-east4"
+			h.cfg.APIBaseURL, h.cfg.PreviewDomain = "https://api.superserve.ai", "sandbox.superserve.ai"
+			h.cfg.Operations = len(tc.creates)
+			h.createBodies = tc.creates
+			if err := runConfigured(context.Background(), h.cfg, h.deps()); err != nil {
+				t.Fatal(err)
+			}
+			if h.creates != len(tc.creates) {
+				t.Fatalf("got %d creates, want %d", h.creates, len(tc.creates))
+			}
+			h.assertTerminalIdentity(t, "success", "[Production East | target "+tc.target+" | job GCP us-east4 | load]\n", tc.cloud, tc.region)
+		})
 	}
 }
 

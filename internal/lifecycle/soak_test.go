@@ -541,6 +541,9 @@ func (f *soakFixture) wantSummary(parts ...string) {
 	if len(f.slack) != 1 {
 		f.t.Fatalf("Slack messages = %d, want one final summary", len(f.slack))
 	}
+	if !strings.HasPrefix(f.slack[0], "[Staging | target unknown | job ") || !strings.Contains(f.slack[0], " | synthetic]\n") {
+		f.t.Errorf("missing synthetic identity: %s", f.slack[0])
+	}
 	for _, part := range parts {
 		if !strings.Contains(f.slack[0], part) {
 			f.t.Errorf("summary missing %q:\n%s", part, f.slack[0])

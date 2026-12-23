@@ -156,6 +156,10 @@ resource "google_cloud_run_v2_job" "lifecycle" {
           value = var.environment
         }
         env {
+          name  = "CANARY_JOB_REGION"
+          value = var.job_region
+        }
+        env {
           name  = "CANARY_REGION"
           value = var.target_region
         }
@@ -263,10 +267,18 @@ resource "google_cloud_scheduler_job" "lifecycle" {
   }
 }
 
+module "notification_context" {
+  source        = "../notification_context"
+  environment   = var.environment
+  api_base_url  = var.api_base_url
+  job_region    = var.job_region
+  workload_kind = "synthetic"
+}
+
 resource "google_monitoring_alert_policy" "cloud_run_job_failed" {
   count                 = var.create_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "API Canary ${var.target_name}: ${var.scenario} failed"
+  display_name          = "${module.notification_context.prefix} API Canary ${var.target_name}: ${var.scenario} failed"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -283,12 +295,14 @@ resource "google_monitoring_alert_policy" "cloud_run_job_failed" {
       EOT
 
       label_extractors = {
-        execution_name = "EXTRACT(labels.\"run.googleapis.com/execution_name\")"
-        failed_step    = "EXTRACT(jsonPayload.failed_step)"
-        sandbox_id     = "EXTRACT(jsonPayload.sandbox_id)"
-        template_id    = "EXTRACT(jsonPayload.template_id)"
-        build_id       = "EXTRACT(jsonPayload.build_id)"
-        build_error    = "EXTRACT(jsonPayload.build_error)"
+        workload_cloud  = "EXTRACT(jsonPayload.workload_cloud)"
+        workload_region = "EXTRACT(jsonPayload.workload_region)"
+        execution_name  = "EXTRACT(labels.\"run.googleapis.com/execution_name\")"
+        failed_step     = "EXTRACT(jsonPayload.failed_step)"
+        sandbox_id      = "EXTRACT(jsonPayload.sandbox_id)"
+        template_id     = "EXTRACT(jsonPayload.template_id)"
+        build_id        = "EXTRACT(jsonPayload.build_id)"
+        build_error     = "EXTRACT(jsonPayload.build_error)"
       }
     }
   }
@@ -303,9 +317,11 @@ resource "google_monitoring_alert_policy" "cloud_run_job_failed" {
 
   documentation {
     content   = <<-EOT
+      ${module.notification_context.prefix}
+      Reported sandbox placement (blank means unknown): $${log.extracted_label.workload_cloud} $${log.extracted_label.workload_region}
+
       API Canary ${var.target_name} ${var.scenario} failed
 
-      Region: ${var.target_region}
       Sandbox: $${log.extracted_label.sandbox_id}
       Failed step: $${log.extracted_label.failed_step}
 %{if var.scenario == "template"~}
@@ -319,13 +335,13 @@ resource "google_monitoring_alert_policy" "cloud_run_job_failed" {
     mime_type = "text/markdown"
   }
 
-  user_labels = local.labels
+  user_labels = merge(local.labels, module.notification_context.labels)
 }
 
 resource "google_monitoring_alert_policy" "overlap_skipped" {
   count                 = var.create_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "API Canary ${var.target_name}: overlapping run skipped"
+  display_name          = "${module.notification_context.prefix} API Canary ${var.target_name}: overlapping run skipped"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -346,6 +362,8 @@ resource "google_monitoring_alert_policy" "overlap_skipped" {
 
   documentation {
     content   = <<-EOT
+      ${module.notification_context.prefix}
+
       API Canary ${var.target_name} skipped a ${var.scenario} run because another execution already held the target lock.
 
       This indicates overlapping executions rather than a ${var.scenario} failure.
@@ -355,13 +373,13 @@ resource "google_monitoring_alert_policy" "overlap_skipped" {
     mime_type = "text/markdown"
   }
 
-  user_labels = local.labels
+  user_labels = merge(local.labels, module.notification_context.labels)
 }
 
 resource "google_monitoring_alert_policy" "missing_runs" {
   count                 = var.create_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "API Canary ${var.target_name}: missing completed runs"
+  display_name          = "${module.notification_context.prefix} API Canary ${var.target_name}: missing completed runs"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -382,6 +400,8 @@ resource "google_monitoring_alert_policy" "missing_runs" {
 
   documentation {
     content   = <<-EOT
+      ${module.notification_context.prefix}
+
       The scheduler, Cloud Run Job, or metrics export path for ${var.target_name} may be stalled.
 
       [View Cloud Run job logs](https://console.cloud.google.com/logs/query;query=${local.lifecycle_job_logs_query};project=${var.project_id})
@@ -389,5 +409,5 @@ resource "google_monitoring_alert_policy" "missing_runs" {
     mime_type = "text/markdown"
   }
 
-  user_labels = local.labels
+  user_labels = merge(local.labels, module.notification_context.labels)
 }

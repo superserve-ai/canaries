@@ -184,10 +184,18 @@ resource "google_cloud_run_v2_job" "janitor" {
     }
   }
 }
+module "notification_context" {
+  source        = "../notification_context"
+  environment   = var.environment
+  api_base_url  = var.api_base_url
+  job_region    = var.job_region
+  workload_kind = "synthetic"
+}
+
 resource "google_monitoring_alert_policy" "janitor_failure_stale_resources" {
   count                 = var.create_alerts && var.enable_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "API Canary Janitor ${var.target_name}: stale resources"
+  display_name          = "${module.notification_context.prefix} API Canary Janitor ${var.target_name}: stale resources"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -208,12 +216,12 @@ resource "google_monitoring_alert_policy" "janitor_failure_stale_resources" {
     }
   }
 
-  user_labels = local.labels
+  user_labels = merge(local.labels, module.notification_context.labels)
 }
 resource "google_monitoring_alert_policy" "janitor_failure_24hours" {
   count                 = var.create_alerts && var.enable_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "API Canary Janitor ${var.target_name}: failed"
+  display_name          = "${module.notification_context.prefix} API Canary Janitor ${var.target_name}: failed"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -234,13 +242,13 @@ resource "google_monitoring_alert_policy" "janitor_failure_24hours" {
     }
   }
 
-  user_labels = local.labels
+  user_labels = merge(local.labels, module.notification_context.labels)
 }
 
 resource "google_monitoring_alert_policy" "janitor_run_failed" {
   count                 = var.create_alerts ? 1 : 0
   project               = var.project_id
-  display_name          = "Canary Janitor ${var.target_name}: Cloud Run job failed"
+  display_name          = "${module.notification_context.prefix} Canary Janitor ${var.target_name}: Cloud Run job failed"
   combiner              = "OR"
   enabled               = true
   notification_channels = var.notification_channel_ids
@@ -269,9 +277,9 @@ resource "google_monitoring_alert_policy" "janitor_run_failed" {
   }
 
   documentation {
-    content   = "Cloud Run reported a failed execution for janitor target ${var.target_name}. Investigate the Cloud Run Job execution and logs. This alert does not depend on canary OTLP metrics."
+    content   = "${module.notification_context.prefix}\n\nCloud Run reported a failed execution for janitor target ${var.target_name}. Investigate the Cloud Run Job execution and logs. This alert does not depend on canary OTLP metrics."
     mime_type = "text/markdown"
   }
 
-  user_labels = local.labels
+  user_labels = merge(local.labels, module.notification_context.labels)
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/superserve-ai/canaries/internal/loadrunner"
 	"github.com/superserve-ai/canaries/internal/lock"
 	"github.com/superserve-ai/canaries/internal/metrics"
+	"github.com/superserve-ai/canaries/internal/notification"
 	"github.com/superserve-ai/canaries/internal/slack"
 )
 
@@ -82,6 +83,7 @@ func runConfigured(ctx context.Context, cfg loadrunner.Config, deps runDependenc
 	summary := loadrunner.Summary{
 		ConfiguredOperations: int64(cfg.Operations), ConfiguredConcurrency: int64(cfg.Concurrency), Unstarted: int64(cfg.Operations),
 	}
+	ctx, placements := canaryapi.TrackPlacements(ctx)
 	var provider metrics.Provider = metrics.NoopProvider{}
 	shutdown := func(context.Context) error { return nil }
 	defer func() {
@@ -90,7 +92,8 @@ func runConfigured(ctx context.Context, cfg loadrunner.Config, deps runDependenc
 		if err := shutdown(shutdownCtx); err != nil && !metricsShutdownSkipped(cfg.RunID, err) {
 			runErr = errors.Join(runErr, errors.New("load test metrics export failed"))
 		}
-		report := summary.Report(cfg, runErr)
+		identity := notification.ForRun(cfg.Environment, cfg.APIBaseURL, "load", placements.Common())
+		report := identity.Prefix + "\n" + summary.Report(cfg, runErr)
 		log.Info().Str("run_id", cfg.RunID).Str("summary", report).Msg("load testing summary")
 		if cfg.SlackWebhookURL != "" {
 			if err := slack.Post(context.Background(), deps.HTTP, cfg.SlackWebhookURL, report); err != nil {
@@ -111,6 +114,8 @@ func runConfigured(ctx context.Context, cfg loadrunner.Config, deps runDependenc
 			event = log.Error().Err(runErr)
 		}
 		event.Str("run_id", cfg.RunID).Str("environment", cfg.Environment).Str("region", cfg.Region).
+			Str("workload_cloud", identity.WorkloadCloud).
+			Str("workload_region", identity.WorkloadRegion).
 			Str("target", cfg.Target).Str("result", result).Int("configured_operations", cfg.Operations).
 			Int("configured_concurrency", cfg.Concurrency).Int64("started", summary.Started).
 			Int64("completed", summary.Completed).Int64("failed", summary.Failed).Int64("unstarted", summary.Unstarted).
