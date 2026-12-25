@@ -11,6 +11,17 @@
       "issue_link_status": "Verified Ember owned-channel receipt 1796857003.956199; no deployed fix receipt",
       "owner": "Ember (a52aa87e-b97d-40f3-9455-2140472ad868)",
       "activation_status": "blocked: deployed-fix verification and final human-reviewed PR required"
+    },
+    {
+      "id": "snapshot-after-active-create",
+      "test_path": "scripts/pending_fix/snapshot_after_active_create.mjs",
+      "selector": "snapshot-after-active-create",
+      "status": "pending_fix",
+      "scheduled": false,
+      "issue_url": "https://linear.app/superserve/issue/SS-962/sandbox-api-reports-active-but-immediate-snapshot-can-return-409",
+      "issue_link_status": "Nimbus initial triage only, receipt 1798184378.983799; implementation bot unconfirmed",
+      "owner": "Sandbox API",
+      "activation_status": "blocked: deployed-fix verification and separate human-approved activation required"
     }
   ]
 }
