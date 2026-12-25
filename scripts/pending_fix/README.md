@@ -63,7 +63,7 @@ Logging, AWS returned-endpoint, Google/user-browser, and devbox-retry holds rema
 
 ## snapshot-after-active-create
 
-Sandbox API owns this pending fix. Specific bot confirmation is pending.
+Owner: Sandbox API. Nimbus handled initial triage only. Confirm the implementation bot before finalizing.
 Three of four reported immediate attempts returned 409. One mentioned `starting`.
 Both controls with a sandbox poll passed. The cause is unknown.
 

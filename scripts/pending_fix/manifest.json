@@ -19,7 +19,7 @@
       "status": "pending_fix",
       "scheduled": false,
       "issue_url": "https://linear.app/superserve/issue/SS-962/sandbox-api-reports-active-but-immediate-snapshot-can-return-409",
-      "issue_link_status": "Reported; specific owner bot confirmation pending",
+      "issue_link_status": "Nimbus initial triage only, receipt 1798184378.983799; implementation bot unconfirmed",
       "owner": "Sandbox API",
       "activation_status": "blocked: deployed-fix verification and separate human-approved activation required"
     }
