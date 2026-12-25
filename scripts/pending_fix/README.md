@@ -60,3 +60,34 @@ PR or an unexplained pass does not prove deployment or repair.
 
 PD03 code-language/concurrency remains NOT RUN. All API818/authprobe401, Cloud
 Logging, AWS returned-endpoint, Google/user-browser, and devbox-retry holds remain.
+
+## snapshot-after-active-create
+
+Sandbox API owns this pending fix. Specific bot confirmation is pending.
+Three of four reported immediate attempts returned 409. One mentioned `starting`.
+Both controls with a sandbox poll passed. The cause is unknown.
+
+Run only with a complete, sanitized JSON array on stdin. Replace IDs with
+consistent aliases (letters, digits, `_`, `-`). Omit headers, tokens, request
+bodies and unrelated response fields. Preserve every exchange in order.
+Set `immediate` to true only for the first attempt without any wait, polling
+or retry after create. The verifier cannot detect omitted events or delays.
+
+```sh
+node scripts/pending_fix/snapshot_after_active_create.mjs snapshot-after-active-create <<'JSON'
+[
+  {"method":"POST","path":"/sandboxes","http":201,"body":{"id":"box","status":"active"}},
+  {"method":"POST","path":"/sandboxes/box/snapshot","immediate":true,"http":201,"body":{"id":"snap","sandbox_id":"box","status":"ready"}}
+]
+JSON
+node --test scripts/pending_fix/snapshot_after_active_create.test.mjs
+```
+
+For 202 `creating`, append only `GET /snapshots/snap` exchanges with HTTP 200
+and the same snapshot and source IDs. The last must be `ready`; any earlier
+reads must be `creating`. A replay or a later success cannot excuse a 409.
+
+This offline check never contacts the API. It does not change active detection.
+Alejandro or a designated human must approve the final head before merge.
+Keep it unscheduled. Require evidence of deployment and verification of the
+immediate outcome before a separate human-approved activation PR.
